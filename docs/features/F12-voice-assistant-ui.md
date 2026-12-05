@@ -1,6 +1,6 @@
 # F12: Voice Assistant Primary UI (Real-Time Audio, Transcript & Barge-In Controls)
 
-- **Status:** Implemented – Awaiting Approval
+- **Status:** Completed – Approved
 - **Master Prompt Mapping:** Phase 4, Phase 5, Phase 6; Sections B.1–B.4, D.6 (11 Session States), I.3 (Voice Assistant Screen), I.10 (General UI Requirements)
 - **Dependencies:** `F08`, `F09`, `F11` (All Completed – Approved)
 
