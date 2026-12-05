@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from app.api.v1.auth import router as auth_router
 from app.api.v1.retailers import router as retailers_router
 from app.api.v1.system import router as system_router
+from app.api.v1.transactions import router as transactions_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import KhaataVoiceError
 from app.core.logging import configure_logging
@@ -146,6 +147,7 @@ def create_app(
     app.include_router(system_router)
     app.include_router(auth_router)
     app.include_router(retailers_router)
+    app.include_router(transactions_router)
     return app
 
 

@@ -96,3 +96,24 @@ class ERPNotConfiguredError(KhaataVoiceError):
 
     def __init__(self, message: str = "ERP integration is not configured"):
         super().__init__(message, code="ERP_NOT_CONFIGURED", status_code=503)
+
+
+class InvalidStateTransitionError(KhaataVoiceError):
+    """Raised when an operation is invalid for the entity's current workflow state or version."""
+
+    def __init__(self, message: str):
+        super().__init__(message, code="INVALID_STATE_TRANSITION", status_code=409)
+
+
+class ConfirmationRequiredError(KhaataVoiceError):
+    """Raised when a financial commit lacks a valid, unexpired, version-matched confirmation."""
+
+    def __init__(self, message: str):
+        super().__init__(message, code="CONFIRMATION_REQUIRED", status_code=409)
+
+
+class PolicyViolationError(KhaataVoiceError):
+    """Raised when a transaction violates business policy and cannot be committed directly."""
+
+    def __init__(self, message: str):
+        super().__init__(message, code="POLICY_VIOLATION", status_code=409)

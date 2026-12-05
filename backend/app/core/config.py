@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_requests_per_minute: int = 120
     auth_rate_limit_per_minute: int = 20
+    confirmation_ttl_minutes: int = 15
 
     @field_validator("log_level")
     @classmethod
