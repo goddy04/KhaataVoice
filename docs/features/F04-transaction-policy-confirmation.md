@@ -1,6 +1,6 @@
 # F04: Core Transaction Lifecycle, Dynamic Policy Engine & Confirmation Enforcement
 
-- **Status:** Implemented – Awaiting Approval
+- **Status:** Completed – Approved
 - **Master Prompt Mapping:** Phase 2; Sections B.2 (Structured Extraction Validation), B.6 (`check_policy`), B.7 (Mandatory Spoken Read-Back & Backend Confirmation Enforcement), B.8 (`commit_txn`), G (Transactions)
 - **Dependencies:** `F01` (Completed – Approved), `F02` (Completed – Approved), `F03` (Completed – Approved)
 
