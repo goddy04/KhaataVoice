@@ -1,14 +1,39 @@
 # KhaataVoice — Architecture Decision Register (ADR)
 
-This register documents material technical and architectural decisions made during development, addressing the open questions in Section O of [`masterPrompt.md`](../masterPrompt.md).
+This register documents material technical and architectural decisions finalized for KhaataVoice, resolving the open questions in Section O of [`masterPrompt.md`](../masterPrompt.md).
+
+---
+
+## Summary Table
 
 | ADR ID | Topic | Status | Target Feature | Summary |
 |---|---|---|---|---|
-| `ADR-001` | Authoritative Financial Source of Truth (ERP Sandbox vs. App DB) | Proposed | `F01`, `F03` | ERP/Ledger Sandbox is authoritative for retailer balances, credit limits, and financial postings. App DB stores workflow state, sessions, confirmations, approvals, and ERP references only. |
-| `ADR-002` | Persistent Database & Analytics Strategy (Local Dev vs. GCP Firestore/BigQuery) | Proposed | `F01`, `F05` | Repository & analytics adapter pattern supporting local persistent SQLite for zero-friction local runs and Cloud Firestore / BigQuery for GCP Cloud Run deployments; active mode explicitly surfaced. |
-| `ADR-003` | Gemini Live API & Vertex AI / Enterprise Integration Path | Proposed | `F08` | Validate current `google-genai` SDK & Live API audio format (16 kHz PCM input / 24 kHz PCM output), tool-calling contract, and auth path (API Key vs. Vertex AI) before implementing `F08`. |
-| `ADR-004` | Governance Agent Gateway Implementation | Proposed | `F07` | Implemented as a dedicated backend authorization & audit gateway in FastAPI enforcing server-side RBAC, retailer scoping, policy validation, and confirmation-version checks on every agent tool call. |
-| `ADR-005` | SIP Telephony Bridge Scope | Accepted (from Master Prompt) | Post-MVP / Optional | Isolated as an optional adapter interface per Section E.5 so telephony complexity does not block the primary React Web Audio PWA workflow. |
-| `ADR-006` | Unit Economics Pricing & Measurement Separation | Proposed | `F10` | Every cost record tags `measurement_type` (`MEASURED` vs. `ESTIMATED`) and `pricing_source`, keeping actual Gemini usage telemetry strictly separate from admin-configured manual/infrastructure assumptions. |
+| `ADR-001` | Authoritative Financial Source of Truth (Live Odoo ERP vs. Firestore) | **Accepted** | `F01`, `F03`, `F04` | Live **Odoo** ERP is the authoritative financial ledger (retailers, balances, credit limits, seed policies, payment/return postings). Cloud Firestore stores operational workflow state, sessions, confirmations, HITL queue, and ERP references only. |
+| `ADR-002` | Persistent Database & Analytics Strategy (GCP Firestore + BigQuery) | **Accepted** | `F01`, `F05`, `F10` | Default `DATA_BACKEND=gcp` connecting via keyless ADC to live Cloud Firestore (`khaatavoice-prod`, `(default)` in `asia-south1`) and BigQuery (`khaatavoice_audit` in `asia-south1`, auto-creating tables). Optional `sqlite` adapter strictly for offline unit testing; active persistence mode badge displayed in UI. |
+| `ADR-003` | Gemini Live API & Vertex AI Integration Path (`google-genai` SDK) | **Accepted** | `F08`, `F09` | Official `google-genai` Python SDK defaulting to `GEMINI_PROVIDER=vertexai` (`vertexai=True`, `GOOGLE_CLOUD_PROJECT=khaatavoice-prod`, `GOOGLE_CLOUD_LOCATION=us-central1`, optional `global` for standard text calls) with keyless ADC (locally via `gcloud`, on Cloud Run via `khaatavoice-backend` Service Account). Optional `ai_studio` fallback via `GEMINI_API_KEY`. |
+| `ADR-004` | Governance Agent Gateway Implementation | **Accepted** | `F07` | Implemented as a dedicated backend authorization & audit gateway in FastAPI enforcing server-side RBAC, retailer scoping, policy validation, and confirmation-version checks on every agent tool call. |
+| `ADR-005` | SIP Telephony Bridge Scope | **Accepted** | Post-MVP / Optional | Isolated behind an optional adapter interface per Section E.5 so telephony complexity does not block the primary React Web Audio PWA workflow. |
+| `ADR-006` | Unit Economics Pricing & Measurement Separation | **Accepted** | `F10`, `F13` | Every cost record persisted in BigQuery (`khaatavoice_audit`) tags `measurement_type` (`MEASURED` vs. `ESTIMATED`) and `pricing_source`, keeping measured Gemini token/audio telemetry separate from admin-configured manual/infrastructure assumptions. |
 
-> Decisions will be finalized and expanded with concrete specifications as each corresponding feature is documented and approved.
+---
+
+## Detailed Decisions
+
+### ADR-001: Live Odoo ERP as Authoritative Financial Source of Truth
+- **Decision:** Integrate directly with the deployed live **Odoo** ERP instance via a dedicated `OdooERPAdapter` implementing the `ERPIntegrationAdapter` interface (using Odoo's official RPC API).
+- **Configuration & Security:** Connection details (`ODOO_URL`, `ODOO_DB`, `ODOO_USERNAME`, `ODOO_PASSWORD` / `ODOO_API_KEY`) are supplied exclusively through environment variables / Secret Manager and never committed to source control.
+- **Seed Policies & Credit Limits:** Retailer credit limits and seed credit policies live in Odoo and are retrieved dynamically through the adapter (combined with distributor-level policy rules managed in Firestore).
+- **No Competing Ledger:** Firestore never acts as an independently editable financial ledger; it only tracks workflow drafts, versions, confirmations, HITL approvals, and persisted Odoo transaction IDs (`external_erp_transaction_id`).
+
+### ADR-002: Cloud Firestore + BigQuery with Keyless ADC (`DATA_BACKEND=gcp`)
+- **Decision:** Default to live Google Cloud persistence (`DATA_BACKEND=gcp`) using:
+  - `google-cloud-firestore` (`firestore.Client(project=GOOGLE_CLOUD_PROJECT, database=FIRESTORE_DATABASE)`) targeting `(default)` Native-mode in `asia-south1` for operational entities (`users`, `retailers`, `transactions`, `agent_sessions`, `transaction_confirmations`, `policy_rules`, `hitl_exceptions`).
+  - `google-cloud-bigquery` (`bigquery.Client(project=GOOGLE_CLOUD_PROJECT)`) targeting existing dataset `khaatavoice_audit` (`asia-south1`) for `audit_events` and `transaction_usage_costs`, auto-creating tables if they do not exist.
+- **Keyless Auth:** Zero hardcoded JSON key paths or service-account JSON files in the repository or `.env`. Relies strictly on Application Default Credentials (ADC) locally and the attached `khaatavoice-backend` Service Account on Cloud Run.
+- **Offline Unit-Test Fallback:** An isolated `sqlite` repository/analytics adapter (`DATA_BACKEND=sqlite`) is maintained exclusively for fast offline unit tests and CI without GCP network calls. The active persistence mode (`GCP_LIVE` vs `SQLITE_TEST`) is explicitly surfaced in API health responses and UI badges.
+
+### ADR-003: Official `google-genai` SDK with Vertex AI Default & Keyless ADC
+- **Decision:** Use the official `google-genai` Python SDK.
+- **Default Provider:** `GEMINI_PROVIDER=vertexai` initializes `genai.Client(vertexai=True, project=GOOGLE_CLOUD_PROJECT, location=GOOGLE_CLOUD_LOCATION)` using `GOOGLE_CLOUD_PROJECT=khaatavoice-prod` and `GOOGLE_CLOUD_LOCATION=us-central1` (with `global` configurable for standard text calls).
+- **Fallback Provider:** `GEMINI_PROVIDER=ai_studio` uses `GEMINI_API_KEY` as an optional fallback.
+- **Security:** No Gemini credentials are ever exposed to the React frontend; all audio and tool interactions terminate at the FastAPI backend gateway.
