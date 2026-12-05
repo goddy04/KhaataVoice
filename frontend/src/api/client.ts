@@ -317,6 +317,10 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify(body),
       }),
+    resetCostAssumptions: () =>
+      apiRequest<CostAssumptions>("/api/v1/admin/cost-assumptions/reset", {
+        method: "POST",
+      }),
     health: () => apiRequest<SystemStatusResponse>("/api/v1/admin/health"),
   },
   analytics: {

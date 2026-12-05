@@ -170,6 +170,7 @@ export const AdminPage: React.FC = () => {
         ai_audio_input_rate_per_1m_usd: assumptions.ai_audio_input_rate_per_1m_usd,
         ai_text_output_rate_per_1m_usd: assumptions.ai_text_output_rate_per_1m_usd,
         ai_audio_output_rate_per_1m_usd: assumptions.ai_audio_output_rate_per_1m_usd,
+        ai_audio_tokens_per_second: assumptions.ai_audio_tokens_per_second,
         cloud_run_cost_per_txn_usd: assumptions.cloud_run_cost_per_txn_usd,
         firestore_ops_cost_per_txn_usd: assumptions.firestore_ops_cost_per_txn_usd,
         bigquery_ops_cost_per_txn_usd: assumptions.bigquery_ops_cost_per_txn_usd,
@@ -180,12 +181,25 @@ export const AdminPage: React.FC = () => {
         automated_processing_minutes_per_txn: assumptions.automated_processing_minutes_per_txn,
         manual_staff_hourly_wage_usd: assumptions.manual_staff_hourly_wage_usd,
         monthly_fixed_operating_cost_usd: assumptions.monthly_fixed_operating_cost_usd,
+        working_days_per_month: assumptions.working_days_per_month,
         usd_to_inr_rate: assumptions.usd_to_inr_rate,
       });
       setAssumptions(saved);
       setSuccessMsg("Cost assumptions saved to Cloud Firestore and recorded in BigQuery audit log.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to update cost assumptions.");
+    }
+  };
+
+  const handleResetAssumptions = async () => {
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const defaults = await api.admin.resetCostAssumptions();
+      setAssumptions(defaults);
+      setSuccessMsg("Reset cost assumptions to published Vertex AI Gemini 2.5 Flash Live & baseline defaults.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to reset cost assumptions.");
     }
   };
 
@@ -573,12 +587,141 @@ export const AdminPage: React.FC = () => {
           {/* TAB 3: COST ASSUMPTIONS */}
           {tab === "assumptions" && assumptions && (
             <form onSubmit={handleSaveAssumptions} className="card form-stack">
-              <div>
-                <h3 className="card-title">Unit Economics Pricing &amp; Baseline Assumptions</h3>
-                <p className="card-subtitle">
-                  Stored per distributor in Firestore. Immediately updates savings &amp; multi-volume ROI projections.
-                </p>
+              <div className="row-between">
+                <div>
+                  <h3 className="card-title">Unit Economics Pricing &amp; Baseline Assumptions</h3>
+                  <p className="card-subtitle">
+                    Stored per distributor in Firestore. Immediately updates Vertex AI costing, savings &amp; ROI projections.
+                  </p>
+                </div>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleResetAssumptions}>
+                  Reset to Published Defaults
+                </button>
               </div>
+
+              <strong style={{ fontSize: "0.86rem", color: "var(--color-primary)" }}>
+                Vertex AI Gemini 2.5 Flash Live Rates (USD / 1M Tokens)
+              </strong>
+              <div className="form-row">
+                <div className="form-field">
+                  <label htmlFor="ca-ai-text-in" className="form-label">Text Input Rate ($ / 1M tokens)</label>
+                  <input
+                    id="ca-ai-text-in"
+                    type="number"
+                    step="0.01"
+                    className="form-input"
+                    value={assumptions.ai_text_input_rate_per_1m_usd}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, ai_text_input_rate_per_1m_usd: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="ca-ai-aud-in" className="form-label">Audio Input Rate ($ / 1M tokens)</label>
+                  <input
+                    id="ca-ai-aud-in"
+                    type="number"
+                    step="0.01"
+                    className="form-input"
+                    value={assumptions.ai_audio_input_rate_per_1m_usd}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, ai_audio_input_rate_per_1m_usd: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-field">
+                  <label htmlFor="ca-ai-text-out" className="form-label">Text Output Rate ($ / 1M tokens)</label>
+                  <input
+                    id="ca-ai-text-out"
+                    type="number"
+                    step="0.01"
+                    className="form-input"
+                    value={assumptions.ai_text_output_rate_per_1m_usd}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, ai_text_output_rate_per_1m_usd: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="ca-ai-aud-out" className="form-label">Audio Output Rate ($ / 1M tokens)</label>
+                  <input
+                    id="ca-ai-aud-out"
+                    type="number"
+                    step="0.01"
+                    className="form-input"
+                    value={assumptions.ai_audio_output_rate_per_1m_usd}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, ai_audio_output_rate_per_1m_usd: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+
+              <strong style={{ fontSize: "0.86rem", color: "var(--color-primary)", marginTop: 6 }}>
+                Estimated Cloud &amp; ERP Infrastructure Costs (USD / Transaction)
+              </strong>
+              <div className="form-row">
+                <div className="form-field">
+                  <label htmlFor="ca-cloudrun" className="form-label">Cloud Run Compute ($ / txn)</label>
+                  <input
+                    id="ca-cloudrun"
+                    type="number"
+                    step="0.00001"
+                    className="form-input"
+                    value={assumptions.cloud_run_cost_per_txn_usd}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, cloud_run_cost_per_txn_usd: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="ca-firestore" className="form-label">Firestore Operations ($ / txn)</label>
+                  <input
+                    id="ca-firestore"
+                    type="number"
+                    step="0.00001"
+                    className="form-input"
+                    value={assumptions.firestore_ops_cost_per_txn_usd}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, firestore_ops_cost_per_txn_usd: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-field">
+                  <label htmlFor="ca-bq" className="form-label">BigQuery Operations ($ / txn)</label>
+                  <input
+                    id="ca-bq"
+                    type="number"
+                    step="0.00001"
+                    className="form-input"
+                    value={assumptions.bigquery_ops_cost_per_txn_usd}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, bigquery_ops_cost_per_txn_usd: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="ca-erp" className="form-label">Odoo ERP API Overhead ($ / txn)</label>
+                  <input
+                    id="ca-erp"
+                    type="number"
+                    step="0.00001"
+                    className="form-input"
+                    value={assumptions.erp_api_overhead_per_txn_usd}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, erp_api_overhead_per_txn_usd: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+
+              <strong style={{ fontSize: "0.86rem", color: "var(--color-primary)", marginTop: 6 }}>
+                Manual Baseline, HITL Review &amp; Fixed Monthly Overhead
+              </strong>
               <div className="form-row">
                 <div className="form-field">
                   <label htmlFor="ca-manual-min" className="form-label">Manual Processing Time (minutes/txn)</label>
@@ -648,6 +791,22 @@ export const AdminPage: React.FC = () => {
                   />
                 </div>
                 <div className="form-field">
+                  <label htmlFor="ca-days" className="form-label">Working Days / Month</label>
+                  <input
+                    id="ca-days"
+                    type="number"
+                    min="1"
+                    max="31"
+                    className="form-input"
+                    value={assumptions.working_days_per_month}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, working_days_per_month: Number(e.target.value) || 26 })
+                    }
+                  />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-field">
                   <label htmlFor="ca-fx" className="form-label">USD → INR Display Rate</label>
                   <input
                     id="ca-fx"
@@ -656,6 +815,20 @@ export const AdminPage: React.FC = () => {
                     className="form-input"
                     value={assumptions.usd_to_inr_rate}
                     onChange={(e) => setAssumptions({ ...assumptions, usd_to_inr_rate: e.target.value })}
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="ca-tps" className="form-label">Audio Tokens / Second (Vertex AI)</label>
+                  <input
+                    id="ca-tps"
+                    type="number"
+                    min="1"
+                    max="200"
+                    className="form-input"
+                    value={assumptions.ai_audio_tokens_per_second}
+                    onChange={(e) =>
+                      setAssumptions({ ...assumptions, ai_audio_tokens_per_second: Number(e.target.value) || 25 })
+                    }
                   />
                 </div>
               </div>

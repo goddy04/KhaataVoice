@@ -423,3 +423,21 @@ def update_cost_assumptions(
         updates=body.model_dump(exclude_unset=True),
         admin=admin,
     )
+
+
+@router.post(
+    "/cost-assumptions/reset",
+    response_model=CostAssumptions,
+    summary="Reset distributor cost assumptions to published Vertex AI & baseline defaults",
+)
+def reset_cost_assumptions(
+    request: Request,
+    admin: User = Depends(require_permissions(Permission.ADMIN_SETTINGS_MANAGE)),
+) -> CostAssumptions:
+    persistence = _get_persistence(request)
+    svc = UnitEconomicsService(
+        persistence=persistence,
+        settings=request.app.state.settings,
+        audit_service=getattr(request.app.state, "audit_service", None),
+    )
+    return svc.reset_assumptions(distributor_id=admin.assigned_distributor, admin=admin)

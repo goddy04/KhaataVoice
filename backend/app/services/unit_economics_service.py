@@ -113,6 +113,23 @@ class UnitEconomicsService:
         )
         return saved
 
+    def reset_assumptions(self, *, distributor_id: str, admin: User) -> CostAssumptions:
+        defaults = CostAssumptions(
+            distributor_id=distributor_id,
+            updated_by=admin.id,
+            updated_at=utc_now(),
+        )
+        saved = self._persistence.operational.upsert_cost_assumptions(defaults)
+        self._audit.record(
+            actor_type=ActorType.ADMIN,
+            actor_id=admin.id,
+            event_type="ADMIN_COST_ASSUMPTIONS_RESET",
+            result_status="SUCCESS",
+            request_metadata={"distributor_id": distributor_id},
+            response_metadata={"ai_pricing_source": saved.ai_pricing_source},
+        )
+        return saved
+
     # ----------------------------------------------------- Cost Math Helpers
     @staticmethod
     def calculate_ai_cost(
@@ -367,9 +384,47 @@ class UnitEconomicsService:
             filtered = [t for t in filtered if t.created_at <= end_time]
         return filtered
 
+    def _effective_row_costs(
+        self,
+        rec: TransactionUsageCost,
+        assumptions: CostAssumptions,
+    ) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+        """Return `(measured_ai, estimated_ai, infra, human)` applying active rates if recorded at $0."""
+        if rec.ai_model_identifier == "human_hitl_review":
+            human = (
+                rec.human_handling_cost_usd
+                if rec.human_handling_cost_usd > Decimal("0")
+                else self.calculate_hitl_human_cost(assumptions=assumptions, include_hitl_review=True)
+            )
+            return Decimal("0.000000"), Decimal("0.000000"), Decimal("0.000000"), human
+
+        measured_ai = rec.measured_ai_cost_usd
+        estimated_ai = rec.estimated_ai_cost_usd
+        if measured_ai == Decimal("0") and estimated_ai == Decimal("0") and (
+            rec.input_tokens > 0
+            or rec.output_tokens > 0
+            or rec.audio_input_seconds > 0.0
+            or rec.audio_output_seconds > 0.0
+        ):
+            measured_ai, estimated_ai, _ = self.calculate_ai_cost(
+                assumptions=assumptions,
+                audio_input_seconds=rec.audio_input_seconds,
+                audio_output_seconds=rec.audio_output_seconds,
+                input_tokens=rec.input_tokens,
+                output_tokens=rec.output_tokens,
+            )
+
+        infra = (
+            rec.infrastructure_cost_usd
+            if rec.infrastructure_cost_usd > Decimal("0")
+            else self.calculate_infrastructure_cost(assumptions=assumptions, retry_count=rec.retry_count)
+        )
+        return measured_ai, estimated_ai, infra, rec.human_handling_cost_usd
+
     def _rollup_costs_by_transaction(
         self,
         records: list[TransactionUsageCost],
+        assumptions: CostAssumptions,
     ) -> dict[str, dict[str, Any]]:
         grouped: dict[str, list[TransactionUsageCost]] = defaultdict(list)
         for rec in records:
@@ -382,10 +437,20 @@ class UnitEconomicsService:
             in_tok = sum(r.input_tokens for r in items)
             out_tok = sum(r.output_tokens for r in items)
             retries = sum(r.retry_count for r in items)
-            measured_ai = _q6(sum((r.measured_ai_cost_usd for r in items), Decimal("0")))
-            estimated_ai = _q6(sum((r.estimated_ai_cost_usd for r in items), Decimal("0")))
-            infra = _q6(sum((r.infrastructure_cost_usd for r in items), Decimal("0")))
-            human = _q6(sum((r.human_handling_cost_usd for r in items), Decimal("0")))
+            measured_ai = Decimal("0")
+            estimated_ai = Decimal("0")
+            infra = Decimal("0")
+            human = Decimal("0")
+            for r in items:
+                m_ai, e_ai, inf, hum = self._effective_row_costs(r, assumptions)
+                measured_ai += m_ai
+                estimated_ai += e_ai
+                infra += inf
+                human += hum
+            measured_ai = _q6(measured_ai)
+            estimated_ai = _q6(estimated_ai)
+            infra = _q6(infra)
+            human = _q6(human)
             total = _q6(measured_ai + estimated_ai + infra + human)
 
             models = sorted(
@@ -440,7 +505,7 @@ class UnitEconomicsService:
             start_time=start_time, end_time=end_time, limit=1000
         )
         scoped_rows = [r for r in all_cost_rows if r.transaction_id in txn_ids]
-        rolled = self._rollup_costs_by_transaction(scoped_rows)
+        rolled = self._rollup_costs_by_transaction(scoped_rows, assumptions)
 
         status_counts: dict[str, int] = defaultdict(int)
         total_cash_inr = Decimal("0.00")
@@ -528,7 +593,7 @@ class UnitEconomicsService:
             start_time=start_time, end_time=end_time, limit=1000
         )
         scoped_rows = [r for r in all_cost_rows if r.transaction_id in txn_ids]
-        rolled = self._rollup_costs_by_transaction(scoped_rows)
+        rolled = self._rollup_costs_by_transaction(scoped_rows, assumptions)
 
         daily_buckets: dict[str, dict[str, Any]] = {}
         items: list[dict[str, Any]] = []
@@ -628,6 +693,7 @@ class UnitEconomicsService:
         start_time: datetime | None = None,
         end_time: datetime | None = None,
     ) -> dict[str, Any]:
+        assumptions = self.get_assumptions(user.assigned_distributor)
         users = self._persistence.operational.list_users(distributor_id=user.assigned_distributor)
         dist_user_ids = {u.id for u in users}
         sessions = [
@@ -659,7 +725,7 @@ class UnitEconomicsService:
         total_in_tokens = sum(r.input_tokens for r in cost_rows)
         total_out_tokens = sum(r.output_tokens for r in cost_rows)
         total_retries = sum(r.retry_count for r in cost_rows)
-        total_measured_ai_cost = _q6(sum((r.measured_ai_cost_usd for r in cost_rows), Decimal("0")))
+        total_measured_ai_cost = Decimal("0")
 
         session_interruptions = 0
         session_tool_calls = 0
@@ -670,6 +736,8 @@ class UnitEconomicsService:
 
         by_model: dict[str, dict[str, Any]] = {}
         for r in cost_rows:
+            eff_ai, _, _, _ = self._effective_row_costs(r, assumptions)
+            total_measured_ai_cost += eff_ai
             m = by_model.setdefault(
                 r.ai_model_identifier,
                 {
@@ -689,7 +757,8 @@ class UnitEconomicsService:
             m["input_tokens"] += r.input_tokens
             m["output_tokens"] += r.output_tokens
             m["retry_count"] += r.retry_count
-            m["measured_ai_cost_usd"] = _q6(m["measured_ai_cost_usd"] + r.measured_ai_cost_usd)
+            m["measured_ai_cost_usd"] = _q6(m["measured_ai_cost_usd"] + eff_ai)
+        total_measured_ai_cost = _q6(total_measured_ai_cost)
 
         model_breakdown = [
             {**v, "measured_ai_cost_usd": str(v["measured_ai_cost_usd"])}
@@ -737,7 +806,7 @@ class UnitEconomicsService:
             start_time=start_time, end_time=end_time, limit=1000
         )
         scoped_rows = [r for r in all_rows if r.transaction_id in txn_ids]
-        rolled = self._rollup_costs_by_transaction(scoped_rows)
+        rolled = self._rollup_costs_by_transaction(scoped_rows, assumptions)
 
         metered_n = len(rolled)
         total_measured_ai = _q6(sum((v["measured_ai_cost_usd"] for v in rolled.values()), Decimal("0")))

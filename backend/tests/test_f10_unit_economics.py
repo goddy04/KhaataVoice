@@ -410,3 +410,9 @@ async def test_analytics_and_admin_cost_assumptions_apis_and_rbac(tmp_path: Path
             assert len(ue_rep["volume_projections"]) == 2
             assert ue_rep["volume_projections"][0]["daily_transactions"] == 200
             assert Decimal(ue_rep["volume_projections"][1]["monthly_net_benefit_usd"]) > Decimal("0")
+
+            # 5. Reset cost assumptions back to published Vertex AI defaults
+            r_reset = await client.post("/api/v1/admin/cost-assumptions/reset", headers=adm_h)
+            assert r_reset.status_code == 200
+            assert Decimal(r_reset.json()["ai_audio_input_rate_per_1m_usd"]) == Decimal("3.00")
+            assert Decimal(r_reset.json()["manual_processing_minutes_per_txn"]) == Decimal("4.50")
