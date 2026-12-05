@@ -1,6 +1,6 @@
 # F06: Human-in-the-Loop (HITL) Exception Routing & Manager Approval Workflow
 
-- **Status:** Implemented – Awaiting Approval
+- **Status:** Completed – Approved
 - **Master Prompt Mapping:** Phase 7; Sections B.9 (`escalate_hitl`), F.7 (HITL Exceptions), G (HITL), H (RBAC), I.6 (Manager Dashboard APIs), J (Steps 8–9)
 - **Dependencies:** `F02` (Completed – Approved), `F04` (Completed – Approved), `F05` (Completed – Approved)
 
