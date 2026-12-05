@@ -247,3 +247,52 @@ class Notification(KhaataBaseModel):
     exception_id: str | None = None
     read: bool = False
     created_at: datetime = Field(default_factory=utc_now)
+
+
+# ---------------------------------------------------------------------------
+# 11. Unit Economics Cost Assumptions (Admin-Configurable per Distributor — F10)
+# ---------------------------------------------------------------------------
+class CostAssumptions(KhaataBaseModel):
+    """Transparent, admin-configurable pricing & operational baseline assumptions.
+
+    AI usage (tokens & audio seconds) is MEASURED directly from Vertex AI Gemini Live;
+    infrastructure, HITL review, and manual baseline figures are transparently ESTIMATED
+    and editable by a Distributor Administrator.
+    """
+
+    distributor_id: str = Field(default="dist_01", min_length=1, max_length=128)
+    ai_pricing_source: str = Field(
+        default="Vertex AI Gemini 2.5 Flash Live published list pricing (configurable)",
+        min_length=1,
+        max_length=255,
+    )
+    # Vertex AI Gemini 2.5 Flash Native Audio published rates (USD per 1M tokens)
+    ai_text_input_rate_per_1m_usd: Decimal = Field(default=Decimal("0.50"), ge=Decimal("0"))
+    ai_audio_input_rate_per_1m_usd: Decimal = Field(default=Decimal("3.00"), ge=Decimal("0"))
+    ai_text_output_rate_per_1m_usd: Decimal = Field(default=Decimal("2.00"), ge=Decimal("0"))
+    ai_audio_output_rate_per_1m_usd: Decimal = Field(default=Decimal("12.00"), ge=Decimal("0"))
+    ai_audio_tokens_per_second: int = Field(default=25, ge=1, le=200)
+
+    # Estimated per-transaction cloud & ERP infrastructure costs (USD)
+    cloud_run_cost_per_txn_usd: Decimal = Field(default=Decimal("0.000400"), ge=Decimal("0"))
+    firestore_ops_cost_per_txn_usd: Decimal = Field(default=Decimal("0.000150"), ge=Decimal("0"))
+    bigquery_ops_cost_per_txn_usd: Decimal = Field(default=Decimal("0.000050"), ge=Decimal("0"))
+    erp_api_overhead_per_txn_usd: Decimal = Field(default=Decimal("0.000100"), ge=Decimal("0"))
+    retry_infra_overhead_multiplier: Decimal = Field(default=Decimal("0.15"), ge=Decimal("0"))
+
+    # Estimated human HITL exception handling & failure recovery (USD / minutes)
+    manager_hourly_wage_usd: Decimal = Field(default=Decimal("6.00"), ge=Decimal("0"))
+    hitl_review_minutes_per_exception: Decimal = Field(default=Decimal("2.00"), ge=Decimal("0"))
+    failed_recovery_minutes: Decimal = Field(default=Decimal("3.00"), ge=Decimal("0"))
+
+    # Estimated manual baseline comparison (paper khaata + evening reconciliation)
+    manual_processing_minutes_per_txn: Decimal = Field(default=Decimal("4.50"), gt=Decimal("0"))
+    automated_processing_minutes_per_txn: Decimal = Field(default=Decimal("0.45"), gt=Decimal("0"))
+    manual_staff_hourly_wage_usd: Decimal = Field(default=Decimal("3.00"), ge=Decimal("0"))
+
+    # Monthly fixed platform overhead & INR display conversion
+    monthly_fixed_operating_cost_usd: Decimal = Field(default=Decimal("45.00"), ge=Decimal("0"))
+    working_days_per_month: int = Field(default=26, ge=1, le=31)
+    usd_to_inr_rate: Decimal = Field(default=Decimal("84.00"), gt=Decimal("0"))
+    updated_by: str | None = None
+    updated_at: datetime = Field(default_factory=utc_now)

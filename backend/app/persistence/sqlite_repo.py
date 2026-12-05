@@ -22,6 +22,7 @@ from app.core.logging import redact_payload
 from app.models.entities import (
     AgentSession,
     AuditEvent,
+    CostAssumptions,
     HITLException,
     Notification,
     PolicyRule,
@@ -140,6 +141,12 @@ CREATE TABLE IF NOT EXISTS notifications (
     payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
+
+CREATE TABLE IF NOT EXISTS cost_assumptions (
+    distributor_id TEXT PRIMARY KEY,
+    updated_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
 """
 
 
@@ -658,6 +665,35 @@ class SQLiteOperationalRepository(OperationalRepository):
             )
             self._mgr.conn.commit()
         return existing
+
+    # -------------------------------------------------------- Cost Assumptions
+    def get_cost_assumptions(self, distributor_id: str) -> CostAssumptions | None:
+        with self._mgr.lock:
+            row = self._mgr.conn.execute(
+                "SELECT payload FROM cost_assumptions WHERE distributor_id = ?",
+                (distributor_id,),
+            ).fetchone()
+        return CostAssumptions.model_validate_json(row["payload"]) if row else None
+
+    def upsert_cost_assumptions(self, assumptions: CostAssumptions) -> CostAssumptions:
+        assumptions.updated_at = utc_now()
+        with self._mgr.lock:
+            self._mgr.conn.execute(
+                """
+                INSERT INTO cost_assumptions (distributor_id, updated_at, payload)
+                VALUES (?, ?, ?)
+                ON CONFLICT(distributor_id) DO UPDATE SET
+                    updated_at = excluded.updated_at,
+                    payload = excluded.payload
+                """,
+                (
+                    assumptions.distributor_id,
+                    assumptions.updated_at.isoformat(),
+                    assumptions.model_dump_json(),
+                ),
+            )
+            self._mgr.conn.commit()
+        return assumptions
 
 
 class SQLiteAnalyticsRepository(AnalyticsRepository):

@@ -28,6 +28,7 @@ from app.core.exceptions import (
 from app.erp.interfaces import ERPIntegrationAdapter
 from app.erp.schemas import ERPPostingResult
 from app.models.entities import (
+    AgentSession,
     AuditEvent,
     Transaction,
     TransactionConfirmation,
@@ -46,6 +47,7 @@ from app.persistence.interfaces import PersistenceBundle
 from app.security.rbac import Permission, has_permission
 from app.services.audit_service import AuditService
 from app.services.policy_engine import PolicyEngine, PolicyValidationResult
+from app.services.unit_economics_service import UnitEconomicsService
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +101,11 @@ class TransactionService:
         self._settings = settings
         self._policy_engine = policy_engine or PolicyEngine()
         self._audit = audit_service or AuditService(persistence.analytics)
+        self._unit_economics = UnitEconomicsService(
+            persistence=persistence,
+            settings=settings,
+            audit_service=self._audit,
+        )
 
     def _emit_audit(
         self,
@@ -452,6 +459,7 @@ class TransactionService:
         user: User,
         confirmation_id: str,
         idempotency_key: str | None = None,
+        session: AgentSession | None = None,
     ) -> tuple[Transaction, ERPPostingResult]:
         if not has_permission(user, Permission.TRANSACTION_COMMIT_OWN):
             raise AuthorizationError(f"Role '{user.role.value}' cannot commit transactions")
@@ -577,6 +585,12 @@ class TransactionService:
                 result_status="FAILED",
                 response_metadata={"error": str(exc)},
             )
+            self._unit_economics.record_transaction_commit_cost(
+                transaction=txn,
+                distributor_id=user.assigned_distributor,
+                session=session,
+                failed=True,
+            )
             if isinstance(exc, ERPIntegrationError):
                 raise
             raise ERPIntegrationError(f"ERP commit failed: {exc}") from exc
@@ -584,6 +598,12 @@ class TransactionService:
         if not erp_res.success:
             txn.transaction_status = TransactionStatus.FAILED
             self._persistence.operational.update_transaction(txn)
+            self._unit_economics.record_transaction_commit_cost(
+                transaction=txn,
+                distributor_id=user.assigned_distributor,
+                session=session,
+                failed=True,
+            )
             raise ERPIntegrationError(erp_res.message or "ERP rejected transaction commit")
 
         # 5. Persist COMPLETED only after ERP confirms success
@@ -610,6 +630,12 @@ class TransactionService:
                 "duplicate_prevented": erp_res.duplicate_prevented,
                 "updated_outstanding_balance": str(erp_res.updated_outstanding_balance),
             },
+        )
+        self._unit_economics.record_transaction_commit_cost(
+            transaction=completed,
+            distributor_id=user.assigned_distributor,
+            session=session,
+            failed=False,
         )
         return completed, erp_res
 

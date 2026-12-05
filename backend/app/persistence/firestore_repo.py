@@ -21,6 +21,7 @@ from app.core.exceptions import (
 )
 from app.models.entities import (
     AgentSession,
+    CostAssumptions,
     HITLException,
     Notification,
     PolicyRule,
@@ -50,6 +51,7 @@ class FirestoreOperationalRepository(OperationalRepository):
         "hitl_exceptions": "hitl_exceptions",
         "revoked_tokens": "revoked_tokens",
         "notifications": "notifications",
+        "cost_assumptions": "cost_assumptions",
     }
 
     def __init__(
@@ -436,3 +438,19 @@ class FirestoreOperationalRepository(OperationalRepository):
         notification.read = True
         ref.set(self._serialize(notification))
         return notification
+
+    # -------------------------------------------------------- Cost Assumptions
+    def get_cost_assumptions(self, distributor_id: str) -> CostAssumptions | None:
+        doc = (
+            self._client.collection(self.COLLECTIONS["cost_assumptions"])
+            .document(distributor_id)
+            .get()
+        )
+        return CostAssumptions.model_validate(doc.to_dict()) if doc.exists else None
+
+    def upsert_cost_assumptions(self, assumptions: CostAssumptions) -> CostAssumptions:
+        assumptions.updated_at = utc_now()
+        self._client.collection(self.COLLECTIONS["cost_assumptions"]).document(
+            assumptions.distributor_id
+        ).set(self._serialize(assumptions))
+        return assumptions

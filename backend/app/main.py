@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.v1.admin import router as admin_router
 from app.api.v1.agent_sessions import router as agent_sessions_router
+from app.api.v1.analytics import router as analytics_router
 from app.api.v1.approvals import approvals_router, notifications_router
 from app.api.v1.audit import router as audit_router
 from app.api.v1.auth import router as auth_router
@@ -166,6 +167,7 @@ def create_app(
     app.include_router(notifications_router)
     app.include_router(agent_sessions_router)
     app.include_router(voice_ws_router)
+    app.include_router(analytics_router)
     return app
 
 

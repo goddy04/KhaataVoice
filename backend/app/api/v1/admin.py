@@ -20,7 +20,7 @@ from app.core.exceptions import (
     InvalidStateTransitionError,
     PersistenceError,
 )
-from app.models.entities import PolicyRule, User
+from app.models.entities import CostAssumptions, PolicyRule, User
 from app.models.enums import (
     ActorType,
     ApprovalRequirement,
@@ -32,6 +32,7 @@ from app.security.dependencies import require_permissions
 from app.security.passwords import hash_password
 from app.security.rbac import Permission, assert_distributor_scope
 from app.services.audit_service import AuditService
+from app.services.unit_economics_service import UnitEconomicsService
 
 router = APIRouter(prefix="/api/v1/admin", tags=["Administration"])
 
@@ -357,3 +358,68 @@ def admin_health(
         "persistence": persistence.health_check() if persistence else {"status": "unavailable"},
         "erp": erp.health_check() if erp else {"status": "unconfigured", "integration_mode": "UNCONFIGURED"},
     }
+
+
+# -------------------------------------------- Admin Unit Economics Assumptions
+class AdminUpdateCostAssumptionsRequest(BaseModel):
+    ai_pricing_source: str | None = Field(default=None, min_length=1, max_length=255)
+    ai_text_input_rate_per_1m_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    ai_audio_input_rate_per_1m_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    ai_text_output_rate_per_1m_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    ai_audio_output_rate_per_1m_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    ai_audio_tokens_per_second: int | None = Field(default=None, ge=1, le=200)
+    cloud_run_cost_per_txn_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    firestore_ops_cost_per_txn_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    bigquery_ops_cost_per_txn_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    erp_api_overhead_per_txn_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    retry_infra_overhead_multiplier: Decimal | None = Field(default=None, ge=Decimal("0"))
+    manager_hourly_wage_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    hitl_review_minutes_per_exception: Decimal | None = Field(default=None, ge=Decimal("0"))
+    failed_recovery_minutes: Decimal | None = Field(default=None, ge=Decimal("0"))
+    manual_processing_minutes_per_txn: Decimal | None = Field(default=None, gt=Decimal("0"))
+    automated_processing_minutes_per_txn: Decimal | None = Field(default=None, gt=Decimal("0"))
+    manual_staff_hourly_wage_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    monthly_fixed_operating_cost_usd: Decimal | None = Field(default=None, ge=Decimal("0"))
+    working_days_per_month: int | None = Field(default=None, ge=1, le=31)
+    usd_to_inr_rate: Decimal | None = Field(default=None, gt=Decimal("0"))
+
+
+@router.get(
+    "/cost-assumptions",
+    response_model=CostAssumptions,
+    summary="Retrieve active unit-economics pricing & operational cost assumptions",
+)
+def get_cost_assumptions(
+    request: Request,
+    admin: User = Depends(require_permissions(Permission.ADMIN_SETTINGS_MANAGE)),
+) -> CostAssumptions:
+    persistence = _get_persistence(request)
+    svc = UnitEconomicsService(
+        persistence=persistence,
+        settings=request.app.state.settings,
+        audit_service=getattr(request.app.state, "audit_service", None),
+    )
+    return svc.get_assumptions(admin.assigned_distributor)
+
+
+@router.patch(
+    "/cost-assumptions",
+    response_model=CostAssumptions,
+    summary="Update unit-economics pricing & operational cost assumptions",
+)
+def update_cost_assumptions(
+    body: AdminUpdateCostAssumptionsRequest,
+    request: Request,
+    admin: User = Depends(require_permissions(Permission.ADMIN_SETTINGS_MANAGE)),
+) -> CostAssumptions:
+    persistence = _get_persistence(request)
+    svc = UnitEconomicsService(
+        persistence=persistence,
+        settings=request.app.state.settings,
+        audit_service=getattr(request.app.state, "audit_service", None),
+    )
+    return svc.update_assumptions(
+        distributor_id=admin.assigned_distributor,
+        updates=body.model_dump(exclude_unset=True),
+        admin=admin,
+    )

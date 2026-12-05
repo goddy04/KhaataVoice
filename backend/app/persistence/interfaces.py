@@ -8,6 +8,7 @@ from typing import Any
 from app.models.entities import (
     AgentSession,
     AuditEvent,
+    CostAssumptions,
     HITLException,
     Notification,
     PolicyRule,
@@ -171,6 +172,13 @@ class OperationalRepository(ABC):
 
     @abstractmethod
     def mark_notification_read(self, notification_id: str) -> Notification: ...
+
+    # --- Unit Economics Cost Assumptions (F10) ---
+    @abstractmethod
+    def get_cost_assumptions(self, distributor_id: str) -> CostAssumptions | None: ...
+
+    @abstractmethod
+    def upsert_cost_assumptions(self, assumptions: CostAssumptions) -> CostAssumptions: ...
 
 
 class AnalyticsRepository(ABC):

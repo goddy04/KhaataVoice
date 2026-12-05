@@ -44,6 +44,7 @@ from app.security.rbac import Permission, assert_distributor_scope, has_permissi
 from app.services.audit_service import AuditService
 from app.services.policy_engine import PolicyEngine
 from app.services.transaction_service import TERMINAL_OR_LOCKED_STATUSES, TransactionService
+from app.services.unit_economics_service import UnitEconomicsService
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,11 @@ class HITLService:
         self._settings = settings
         self._audit = audit_service or AuditService(persistence.analytics)
         self._policy_engine = policy_engine or PolicyEngine()
+        self._unit_economics = UnitEconomicsService(
+            persistence=persistence,
+            settings=settings,
+            audit_service=self._audit,
+        )
 
     def _notify(
         self,
@@ -379,6 +385,10 @@ class HITLService:
             },
             response_metadata={"transaction_status": updated_txn.transaction_status.value},
         )
+        self._unit_economics.record_hitl_decision_cost(
+            exception=updated_exc,
+            distributor_id=manager.assigned_distributor,
+        )
 
         erp_result: ERPPostingResult | None = None
         if auto_commit:
@@ -449,6 +459,10 @@ class HITLService:
                 "manager_comment": updated_exc.manager_comment,
             },
             response_metadata={"transaction_status": updated_txn.transaction_status.value},
+        )
+        self._unit_economics.record_hitl_decision_cost(
+            exception=updated_exc,
+            distributor_id=manager.assigned_distributor,
         )
 
         self._notify(

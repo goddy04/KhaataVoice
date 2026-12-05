@@ -305,6 +305,7 @@ class GovernanceAgentGateway:
                 user=actor,
                 confirmation_id=args.confirmation_id,
                 idempotency_key=args.idempotency_key,
+                session=session,
             )
         except Exception:
             self._sessions.transition_state(
