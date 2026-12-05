@@ -97,6 +97,7 @@ def _get_service(request: Request) -> TransactionService:
         persistence=persistence,
         erp=erp,
         settings=request.app.state.settings,
+        audit_service=getattr(request.app.state, "audit_service", None),
     )
 
 

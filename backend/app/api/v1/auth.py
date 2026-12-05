@@ -71,7 +71,18 @@ def _emit_auth_audit(
     result_status: str,
     metadata: dict[str, object],
 ) -> None:
-    """Best-effort redacted auth audit emission (never blocks login/logout on transient BQ issues)."""
+    """Best-effort hash-chained auth audit emission (never blocks login/logout on transient BQ issues)."""
+    audit_svc = getattr(request.app.state, "audit_service", None)
+    if audit_svc is not None:
+        audit_svc.record(
+            actor_type=ActorType.USER,
+            actor_id=actor_id,
+            event_type=event_type,
+            request_metadata=metadata,
+            response_metadata={"result_status": result_status},
+            result_status=result_status,
+        )
+        return
     persistence = getattr(request.app.state, "persistence", None)
     if persistence is None:
         return

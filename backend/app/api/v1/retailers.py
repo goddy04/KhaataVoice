@@ -96,6 +96,19 @@ def _emit_ledger_audit(
     result_status: str,
     response_meta: dict[str, Any],
 ) -> None:
+    audit_svc = getattr(request.app.state, "audit_service", None)
+    if audit_svc is not None:
+        audit_svc.record(
+            actor_type=ActorType.USER,
+            actor_id=user.id,
+            retailer_id=retailer_id,
+            event_type=event_type,
+            tool_name="get_retailer_ledger" if event_type == "LEDGER_READ" else None,
+            request_metadata={"retailer_id": retailer_id, "role": user.role.value},
+            response_metadata=response_meta,
+            result_status=result_status,
+        )
+        return
     persistence = getattr(request.app.state, "persistence", None)
     if persistence is None:
         return

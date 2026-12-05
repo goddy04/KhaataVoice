@@ -44,6 +44,7 @@ from app.models.enums import (
 )
 from app.persistence.interfaces import PersistenceBundle
 from app.security.rbac import Permission, has_permission
+from app.services.audit_service import AuditService
 from app.services.policy_engine import PolicyEngine, PolicyValidationResult
 
 logger = logging.getLogger(__name__)
@@ -91,11 +92,13 @@ class TransactionService:
         erp: ERPIntegrationAdapter,
         settings: Settings,
         policy_engine: PolicyEngine | None = None,
+        audit_service: AuditService | None = None,
     ) -> None:
         self._persistence = persistence
         self._erp = erp
         self._settings = settings
         self._policy_engine = policy_engine or PolicyEngine()
+        self._audit = audit_service or AuditService(persistence.analytics)
 
     def _emit_audit(
         self,
@@ -109,22 +112,17 @@ class TransactionService:
         request_metadata: dict[str, Any] | None = None,
         response_metadata: dict[str, Any] | None = None,
     ) -> None:
-        try:
-            self._persistence.analytics.append_audit_event(
-                AuditEvent(
-                    actor_type=ActorType.USER,
-                    actor_id=actor_id,
-                    transaction_id=transaction_id,
-                    retailer_id=retailer_id,
-                    event_type=event_type,
-                    tool_name=tool_name,
-                    request_metadata=request_metadata or {},
-                    response_metadata=response_metadata or {},
-                    result_status=result_status,
-                )
-            )
-        except Exception as exc:
-            logger.warning("Failed to persist transaction audit '%s': %s", event_type, exc)
+        self._audit.record(
+            actor_type=ActorType.USER,
+            actor_id=actor_id,
+            transaction_id=transaction_id,
+            retailer_id=retailer_id,
+            event_type=event_type,
+            tool_name=tool_name,
+            request_metadata=request_metadata or {},
+            response_metadata=response_metadata or {},
+            result_status=result_status,
+        )
 
     @staticmethod
     def _enforce_rep_retailer_scope(user: User, retailer_code: str, external_erp_id: str) -> None:

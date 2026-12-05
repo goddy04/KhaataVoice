@@ -16,11 +16,11 @@
 
 | Metric | Value |
 |---|---|
-| **Active Feature** | `F05` — Immutable BigQuery Audit Pipeline & Admin Management APIs |
+| **Active Feature** | `F05` — Immutable BigQuery Audit Pipeline & Admin Management APIs (Awaiting Approval) |
 | **Total Features Planned** | 14 |
 | **Completed – Approved** | 4 |
-| **Implemented – Awaiting Approval** | 0 |
-| **In Progress** | 1 |
+| **Implemented – Awaiting Approval** | 1 |
+| **In Progress** | 0 |
 | **Pending** | 9 |
 | **Architecture Decisions** | Finalized (Vertex AI ADC, Live Odoo ERP, Live GCP Firestore & BigQuery) |
 | **Roadmap Status** | Approved |
@@ -35,7 +35,7 @@
 | 2 | `F02` | Authentication, RBAC & Security Middleware | Phase 1, Phase 2 | `F01` | [`docs/features/F02-auth-rbac-security.md`](docs/features/F02-auth-rbac-security.md) | `Completed – Approved` | 21/21 Passed (7 F02 + 14 F01) | Approved |
 | 3 | `F03` | Live Odoo ERP Integration Adapter & Retailer Ledger APIs *(Evaluator Priority 1)* | Phase 3 | `F01`, `F02` | [`docs/features/F03-odoo-erp-integration.md`](docs/features/F03-odoo-erp-integration.md) | `Completed – Approved` | 25/25 Passed + Live Odoo 19 Verified | Approved |
 | 4 | `F04` | Core Transaction Lifecycle, Dynamic Policy Engine & Confirmation Enforcement | Phase 2 | `F01`, `F02`, `F03` | [`docs/features/F04-transaction-policy-confirmation.md`](docs/features/F04-transaction-policy-confirmation.md) | `Completed – Approved` | 30/30 Passed (5 F04 + 25 F01–F03) | Approved |
-| 5 | `F05` | Immutable BigQuery Audit Pipeline & Admin Management APIs | Phase 2, Phase 7 | `F01`, `F02`, `F04` | [`docs/features/F05-audit-and-admin-apis.md`](docs/features/F05-audit-and-admin-apis.md) | `In Progress` | Not Started | Pending |
+| 5 | `F05` | Immutable BigQuery Audit Pipeline & Admin Management APIs | Phase 2, Phase 7 | `F01`, `F02`, `F04` | [`docs/features/F05-audit-and-admin-apis.md`](docs/features/F05-audit-and-admin-apis.md) | `Implemented – Awaiting Approval` | 34/34 Passed (4 F05 + 30 F01–F04) | Awaiting Approval |
 | 6 | `F06` | Human-in-the-Loop (HITL) Exception Routing & Manager Approval Workflow | Phase 7 | `F02`, `F04`, `F05` | [`docs/features/F06-hitl-exception-workflow.md`](docs/features/F06-hitl-exception-workflow.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 7 | `F07` | Governance Agent Gateway & Stateful Agentic Tool Loop | Phase 5 | `F02`, `F03`, `F04`, `F05`, `F06` | [`docs/features/F07-governance-agent-gateway.md`](docs/features/F07-governance-agent-gateway.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 8 | `F08` | Vertex AI Gemini Live Voice Streaming & Multilingual Agent | Phase 5 | `F07` | [`docs/features/F08-gemini-live-voice-agent.md`](docs/features/F08-gemini-live-voice-agent.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
@@ -74,3 +74,4 @@
 | 2026-12-05 | `F03` Approved | User tested and explicitly approved `F03`. Marked `Completed – Approved` and pushed to `godwin/features`. Starting `F04` (Core Transaction Lifecycle, Dynamic Policy Engine & Confirmation Enforcement). |
 | 2026-12-05 | `F04` Implemented | Implemented dynamic `PolicyEngine.check_policy`, versioned `TransactionService` with automatic confirmation invalidation/TTL enforcement, live revalidation before idempotent Odoo commit, and all 7 `/api/v1/transactions/*` APIs. Verified 30/30 pytest tests. Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |
 | 2026-12-05 | `F04` Approved | User tested and explicitly approved `F04`. Marked `Completed – Approved` and pushed to `godwin/features`. Starting `F05` (Immutable BigQuery Audit Pipeline & Admin Management APIs). |
+| 2026-12-05 | `F05` Implemented | Implemented SHA-256 hash-chained `AuditService` + tamper verification, unified hash-chained auditing across all modules, `/api/v1/audit/{events,verify}`, and `/api/v1/admin/{users,policies,health}`. Verified 34/34 pytest tests. Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |

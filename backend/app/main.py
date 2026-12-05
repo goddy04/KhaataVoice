@@ -12,6 +12,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.v1.admin import router as admin_router
+from app.api.v1.audit import router as audit_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.retailers import router as retailers_router
 from app.api.v1.system import router as system_router
@@ -24,6 +26,7 @@ from app.erp.interfaces import ERPIntegrationAdapter
 from app.persistence.factory import create_persistence_bundle
 from app.persistence.interfaces import PersistenceBundle
 from app.security.rate_limit import RateLimitMiddleware
+from app.services.audit_service import AuditService
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +51,14 @@ def create_app(
                 bundle = create_persistence_bundle(cfg)
             bundle.initialize()
             app.state.persistence = bundle
+            app.state.audit_service = AuditService(bundle.analytics)
             logger.info(
                 "KhaataVoice backend started",
                 extra={"context": {"persistence_mode": bundle.mode, "app_env": cfg.app_env}},
             )
         except Exception as exc:
             app.state.persistence = bundle
+            app.state.audit_service = AuditService(bundle.analytics) if bundle is not None else None
             app.state.persistence_startup_error = str(exc)
             logger.error(
                 "Persistence initialization failed during startup: %s",
@@ -148,6 +153,8 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(retailers_router)
     app.include_router(transactions_router)
+    app.include_router(audit_router)
+    app.include_router(admin_router)
     return app
 
 
