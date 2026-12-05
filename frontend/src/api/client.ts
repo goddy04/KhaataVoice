@@ -1,6 +1,16 @@
 import type {
+  AdminPolicyListResponse,
+  AdminUserListResponse,
   AgentSession,
+  AnalyticsAgentUsageResponse,
+  AnalyticsOverviewResponse,
+  AnalyticsTransactionsResponse,
+  ApprovalDecisionResponse,
+  ApprovalDetailResponse,
   ApprovalListResponse,
+  AuditEventsResponse,
+  AuditVerifyResponse,
+  CostAssumptions,
   ERPLedgerSnapshot,
   ERPRetailerSummary,
   HITLException,
@@ -8,6 +18,7 @@ import type {
   LoginResponse,
   NotificationItem,
   NotificationListResponse,
+  PolicyRule,
   RetailerListResponse,
   ReturnType,
   SystemStatusResponse,
@@ -18,7 +29,9 @@ import type {
   TransactionRecord,
   TransactionUpdateResponse,
   TransactionValidationResponse,
+  UnitEconomicsResponse,
   UserPublicProfile,
+  UserRole,
   VoiceBenchmarkReport,
 } from "../types/api";
 
@@ -202,15 +215,119 @@ export const api = {
       ),
   },
   approvals: {
-    list: (approval_status?: string) => {
-      const qs = approval_status ? `?approval_status=${encodeURIComponent(approval_status)}` : "";
+    list: (status?: string) => {
+      const qs = status ? `?status=${encodeURIComponent(status)}` : "";
       return apiRequest<ApprovalListResponse>(`/api/v1/approvals${qs}`);
     },
+    detail: (exceptionId: string) =>
+      apiRequest<ApprovalDetailResponse>(`/api/v1/approvals/${encodeURIComponent(exceptionId)}`),
     escalate: (body: { transaction_id: string; policy_violation?: string; reason?: string }) =>
       apiRequest<HITLException>("/api/v1/approvals/escalate", {
         method: "POST",
         body: JSON.stringify(body),
       }),
+    approve: (exceptionId: string, body: { comment: string; auto_commit: boolean }) =>
+      apiRequest<ApprovalDecisionResponse>(`/api/v1/approvals/${encodeURIComponent(exceptionId)}/approve`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    reject: (exceptionId: string, body: { comment: string }) =>
+      apiRequest<ApprovalDecisionResponse>(`/api/v1/approvals/${encodeURIComponent(exceptionId)}/reject`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+  },
+  audit: {
+    events: (params?: {
+      actor_id?: string;
+      retailer_id?: string;
+      transaction_id?: string;
+      event_type?: string;
+      start_time?: string;
+      end_time?: string;
+      limit?: number;
+    }) => {
+      const sp = new URLSearchParams();
+      if (params?.actor_id) sp.set("actor_id", params.actor_id);
+      if (params?.retailer_id) sp.set("retailer_id", params.retailer_id);
+      if (params?.transaction_id) sp.set("transaction_id", params.transaction_id);
+      if (params?.event_type) sp.set("event_type", params.event_type);
+      if (params?.start_time) sp.set("start_time", params.start_time);
+      if (params?.end_time) sp.set("end_time", params.end_time);
+      if (params?.limit) sp.set("limit", String(params.limit));
+      const qs = sp.toString() ? `?${sp.toString()}` : "";
+      return apiRequest<AuditEventsResponse>(`/api/v1/audit/events${qs}`);
+    },
+    verify: (limit = 200) => apiRequest<AuditVerifyResponse>(`/api/v1/audit/verify?limit=${limit}`),
+  },
+  admin: {
+    listUsers: () => apiRequest<AdminUserListResponse>("/api/v1/admin/users"),
+    createUser: (body: {
+      name: string;
+      email: string;
+      password: string;
+      role: UserRole;
+      assigned_retailer_ids: string[];
+    }) =>
+      apiRequest<UserPublicProfile>("/api/v1/admin/users", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    updateUser: (
+      userId: string,
+      body: {
+        name?: string;
+        role?: UserRole;
+        status?: string;
+        assigned_retailer_ids?: string[];
+      }
+    ) =>
+      apiRequest<UserPublicProfile>(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    listPolicies: () => apiRequest<AdminPolicyListResponse>("/api/v1/admin/policies"),
+    createPolicy: (body: {
+      policy_name: string;
+      policy_type: PolicyRule["policy_type"];
+      retailer_scope: string;
+      configured_limit: string;
+      approval_requirement: PolicyRule["approval_requirement"];
+      active_status: boolean;
+    }) =>
+      apiRequest<PolicyRule>("/api/v1/admin/policies", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    updatePolicy: (
+      policyId: string,
+      body: {
+        configured_limit?: string;
+        approval_requirement?: PolicyRule["approval_requirement"];
+        active_status?: boolean;
+      }
+    ) =>
+      apiRequest<PolicyRule>(`/api/v1/admin/policies/${encodeURIComponent(policyId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    getCostAssumptions: () => apiRequest<CostAssumptions>("/api/v1/admin/cost-assumptions"),
+    updateCostAssumptions: (body: Partial<CostAssumptions>) =>
+      apiRequest<CostAssumptions>("/api/v1/admin/cost-assumptions", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    health: () => apiRequest<SystemStatusResponse>("/api/v1/admin/health"),
+  },
+  analytics: {
+    overview: () => apiRequest<AnalyticsOverviewResponse>("/api/v1/analytics/overview"),
+    transactions: (limit = 100) =>
+      apiRequest<AnalyticsTransactionsResponse>(`/api/v1/analytics/transactions?limit=${limit}`),
+    agentUsage: () => apiRequest<AnalyticsAgentUsageResponse>("/api/v1/analytics/agent-usage"),
+    unitEconomics: (volumes = "100,500,1000,5000") =>
+      apiRequest<UnitEconomicsResponse>(
+        `/api/v1/analytics/unit-economics?volumes=${encodeURIComponent(volumes)}`
+      ),
   },
   notifications: {
     list: () => apiRequest<NotificationListResponse>("/api/v1/notifications"),

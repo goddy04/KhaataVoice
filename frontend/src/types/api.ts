@@ -376,3 +376,273 @@ export interface VoiceBenchmarkReport {
   message?: string;
 }
 
+// -------------------------------------------- F13 HITL, Admin, Audit & Economics
+export interface ApprovalDetailResponse {
+  exception: HITLException;
+  transaction: TransactionRecord | null;
+  representative: {
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    assigned_distributor: string;
+  } | null;
+  ledger: ERPLedgerSnapshot | null;
+}
+
+export interface ApprovalDecisionResponse {
+  exception: HITLException;
+  transaction: TransactionRecord;
+  erp_result: ERPPostingResult | null;
+}
+
+export interface PolicyRule {
+  id: string;
+  policy_name: string;
+  policy_type:
+    | "CREDIT_LIMIT"
+    | "RETURN_CAP"
+    | "TRANSACTION_TYPE_RESTRICTION"
+    | "APPROVAL_THRESHOLD"
+    | "RETAILER_STATUS";
+  applicable_role: UserRole | null;
+  retailer_scope: string;
+  configured_limit: string;
+  approval_requirement: "NONE" | "MANAGER_APPROVAL" | "BLOCK";
+  source: string;
+  active_status: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OdooSeedPolicySummary {
+  retailer_id: string;
+  retailer_name: string;
+  credit_limit: string;
+  outstanding_balance: string;
+  account_status: string;
+  source: string;
+}
+
+export interface AdminUserListResponse {
+  distributor: string;
+  count: number;
+  users: UserPublicProfile[];
+}
+
+export interface AdminPolicyListResponse {
+  count: number;
+  policies: PolicyRule[];
+  odoo_seed_policies: OdooSeedPolicySummary[];
+}
+
+export interface CostAssumptions {
+  distributor_id: string;
+  ai_pricing_source: string;
+  ai_text_input_rate_per_1m_usd: string;
+  ai_audio_input_rate_per_1m_usd: string;
+  ai_text_output_rate_per_1m_usd: string;
+  ai_audio_output_rate_per_1m_usd: string;
+  ai_audio_tokens_per_second: number;
+  cloud_run_cost_per_txn_usd: string;
+  firestore_ops_cost_per_txn_usd: string;
+  bigquery_ops_cost_per_txn_usd: string;
+  erp_api_overhead_per_txn_usd: string;
+  retry_infra_overhead_multiplier: string;
+  manager_hourly_wage_usd: string;
+  hitl_review_minutes_per_exception: string;
+  failed_recovery_minutes: string;
+  manual_processing_minutes_per_txn: string;
+  automated_processing_minutes_per_txn: string;
+  manual_staff_hourly_wage_usd: string;
+  monthly_fixed_operating_cost_usd: string;
+  working_days_per_month: number;
+  usd_to_inr_rate: string;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface AuditEventRecord {
+  id: string;
+  actor_type: string;
+  actor_id: string;
+  session_id: string | null;
+  transaction_id: string | null;
+  retailer_id: string | null;
+  event_type: string;
+  tool_name: string | null;
+  request_metadata: Record<string, unknown>;
+  response_metadata: Record<string, unknown>;
+  result_status: string;
+  previous_hash: string | null;
+  event_hash: string | null;
+  timestamp: string;
+}
+
+export interface AuditEventsResponse {
+  count: number;
+  events: AuditEventRecord[];
+}
+
+export interface AuditVerifyResponse {
+  checked_count: number;
+  total_events: number;
+  intact: boolean;
+  broken_event_ids: string[];
+}
+
+export interface AnalyticsOverviewResponse {
+  distributor_id: string;
+  persistence_mode: string;
+  total_transactions: number;
+  completed_transactions: number;
+  transactions_metered: number;
+  status_breakdown: Record<string, number>;
+  total_cash_collected_inr: string;
+  total_returns_inr: string;
+  hitl_exception_count: number;
+  straight_through_rate_pct: number;
+  hitl_escalation_rate_pct: number;
+  costs_usd: {
+    total_measured_ai_cost_usd: string;
+    total_estimated_ai_cost_usd: string;
+    total_infrastructure_cost_usd: string;
+    total_human_handling_cost_usd: string;
+    total_automated_cost_usd: string;
+    avg_cost_per_metered_txn_usd: string;
+    avg_cost_per_metered_txn_inr: string;
+    estimated_manual_baseline_usd: string;
+    estimated_net_savings_usd: string;
+    estimated_net_savings_inr: string;
+  };
+  generated_at: string;
+}
+
+export interface AnalyticsTransactionRow {
+  transaction_id: string;
+  retailer_id: string;
+  transaction_type: string;
+  transaction_status: string;
+  cash_received_inr: string;
+  return_amount_inr: string;
+  external_erp_transaction_id: string | null;
+  metered: boolean;
+  measurement_type: string | null;
+  ai_model_identifier?: string;
+  audio_input_seconds?: number;
+  audio_output_seconds?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  measured_ai_cost_usd?: string;
+  estimated_ai_cost_usd?: string;
+  infrastructure_cost_usd?: string;
+  human_handling_cost_usd?: string;
+  total_estimated_cost_usd?: string;
+  total_estimated_cost_inr?: string;
+  manual_baseline_cost_usd?: string;
+  net_savings_usd?: string;
+  created_at: string;
+}
+
+export interface AnalyticsTransactionsResponse {
+  distributor_id: string;
+  count: number;
+  metered_count: number;
+  daily_trend: {
+    date: string;
+    transactions: number;
+    completed: number;
+    cash_collected_inr: string;
+    total_cost_usd: string;
+    estimated_savings_usd: string;
+  }[];
+  transactions: AnalyticsTransactionRow[];
+}
+
+export interface AnalyticsAgentUsageResponse {
+  distributor_id: string;
+  measurement_type: string;
+  total_sessions: number;
+  metered_ai_transactions: number;
+  total_audio_input_seconds: number;
+  total_audio_output_seconds: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_tokens: number;
+  total_retries: number;
+  total_barge_in_interruptions: number;
+  total_tool_calls: number;
+  total_measured_ai_cost_usd: string;
+  avg_tokens_per_metered_txn: number;
+  avg_audio_seconds_per_metered_txn: number;
+  by_model: {
+    model_identifier: string;
+    records: number;
+    audio_input_seconds: number;
+    audio_output_seconds: number;
+    input_tokens: number;
+    output_tokens: number;
+    retry_count: number;
+    measured_ai_cost_usd: string;
+  }[];
+}
+
+export interface VolumeProjectionRow {
+  daily_transactions: number;
+  monthly_transactions: number;
+  monthly_ai_cost_usd: string;
+  monthly_infra_cost_usd: string;
+  monthly_human_hitl_cost_usd: string;
+  monthly_fixed_cost_usd: string;
+  total_monthly_operating_cost_usd: string;
+  total_monthly_operating_cost_inr: string;
+  monthly_manual_baseline_cost_usd: string;
+  monthly_gross_savings_usd: string;
+  daily_net_benefit_usd: string;
+  monthly_net_benefit_usd: string;
+  monthly_net_benefit_inr: string;
+  roi_pct: number;
+  measurement_type: string;
+}
+
+export interface UnitEconomicsResponse {
+  distributor_id: string;
+  persistence_mode: string;
+  data_basis: "OBSERVED_BIGQUERY_RECORDS" | "MODEL_ASSUMPTIONS_ONLY";
+  transactions_metered: number;
+  observed_totals: {
+    measurement_type: string;
+    total_measured_ai_cost_usd: string;
+    total_estimated_ai_cost_usd: string;
+    total_infrastructure_cost_usd: string;
+    total_human_handling_cost_usd: string;
+    total_automated_cost_usd: string;
+    total_automated_cost_inr: string;
+  };
+  per_transaction_economics: {
+    ai_cost_usd: string;
+    ai_cost_measurement_type: string;
+    infrastructure_cost_usd: string;
+    infrastructure_cost_measurement_type: string;
+    human_handling_cost_usd: string;
+    human_handling_cost_measurement_type: string;
+    total_automated_cost_usd: string;
+    total_automated_cost_inr: string;
+    manual_processing_minutes: string;
+    automated_processing_minutes: string;
+    time_saved_minutes_per_txn: string;
+    manual_cost_per_txn_usd: string;
+    manual_cost_per_txn_inr: string;
+    manual_cost_measurement_type: string;
+    savings_per_txn_usd: string;
+    savings_per_txn_inr: string;
+    cost_reduction_pct: number;
+    breakeven_monthly_transactions: number | null;
+  };
+  volume_projections: VolumeProjectionRow[];
+  assumptions: CostAssumptions;
+  transparency_disclosures: string[];
+  generated_at: string;
+}
+
+

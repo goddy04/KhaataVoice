@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
+  BarChart3,
   Bell,
+  CheckSquare,
+  FileSearch,
   FileText,
   LayoutDashboard,
   LogOut,
   Menu,
   Mic,
   PlusCircle,
+  Settings,
   Store,
   X,
 } from "lucide-react";
@@ -55,6 +59,11 @@ export const AppShell: React.FC = () => {
 
   const canCreateDraft = hasPermission("transaction:create:draft");
   const canUseVoice = hasPermission("agent:session:use");
+  const canViewApprovals =
+    hasPermission("approval:read:assigned") || hasPermission("approval:read:distributor");
+  const canViewAnalytics = hasPermission("analytics:read:summary");
+  const canViewAudit = hasPermission("audit:read");
+  const canViewAdmin = hasPermission("admin:users:manage") || hasPermission("admin:policies:manage");
   const persistenceMode = systemStatus?.persistence?.persistence_mode ?? systemStatus?.config?.persistence_mode;
   const erpMode = systemStatus?.erp?.integration_mode;
 
@@ -121,6 +130,50 @@ export const AppShell: React.FC = () => {
             >
               <PlusCircle size={18} />
               New Transaction
+            </NavLink>
+          )}
+
+          {canViewApprovals && (
+            <NavLink
+              to="/approvals"
+              className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+              onClick={() => setSidebarOpen(false)}
+            >
+              <CheckSquare size={18} />
+              HITL Approvals
+            </NavLink>
+          )}
+
+          {canViewAnalytics && (
+            <NavLink
+              to="/economics"
+              className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+              onClick={() => setSidebarOpen(false)}
+            >
+              <BarChart3 size={18} />
+              Unit Economics
+            </NavLink>
+          )}
+
+          {canViewAudit && (
+            <NavLink
+              to="/audit"
+              className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+              onClick={() => setSidebarOpen(false)}
+            >
+              <FileSearch size={18} />
+              Audit Trail
+            </NavLink>
+          )}
+
+          {canViewAdmin && (
+            <NavLink
+              to="/admin"
+              className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+              onClick={() => setSidebarOpen(false)}
+            >
+              <Settings size={18} />
+              Admin Console
             </NavLink>
           )}
         </nav>
