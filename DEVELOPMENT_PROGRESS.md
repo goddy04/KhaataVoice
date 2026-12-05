@@ -16,12 +16,12 @@
 
 | Metric | Value |
 |---|---|
-| **Active Feature** | `F10` — BigQuery Per-Transaction Unit Economics Engine & Usage Metering |
+| **Active Feature** | `F11` — Frontend Core Shell, PWA, Auth & Field Representative Interface |
 | **Total Features Planned** | 14 |
-| **Completed – Approved** | 9 |
-| **Implemented – Awaiting Approval** | 1 |
-| **In Progress** | 0 |
-| **Pending** | 4 |
+| **Completed – Approved** | 10 |
+| **Implemented – Awaiting Approval** | 0 |
+| **In Progress** | 1 |
+| **Pending** | 3 |
 | **Architecture Decisions** | Finalized (Vertex AI ADC, Live Odoo ERP, Live GCP Firestore & BigQuery) |
 | **Roadmap Status** | Approved |
 
@@ -40,8 +40,8 @@
 | 7 | `F07` | Governance Agent Gateway & Stateful Agentic Tool Loop | Phase 5 | `F02`, `F03`, `F04`, `F05`, `F06` | [`docs/features/F07-governance-agent-gateway.md`](docs/features/F07-governance-agent-gateway.md) | `Completed – Approved` | 40/40 Passed (3 F07 + 37 F01–F06) | Approved |
 | 8 | `F08` | Vertex AI Gemini Live Voice Streaming & Multilingual Agent | Phase 5 | `F07` | [`docs/features/F08-gemini-live-voice-agent.md`](docs/features/F08-gemini-live-voice-agent.md) | `Completed – Approved` | 44/44 Passed + Live Vertex AI Verified | Approved |
 | 9 | `F09` | Noisy Field Audio Resilience, Real-Time Barge-In & Voice Evaluation Harness *(Evaluator Priority 2)* | Phase 6 | `F08` | [`docs/features/F09-noisy-hinglish-barge-in.md`](docs/features/F09-noisy-hinglish-barge-in.md) | `Completed – Approved` | 49/49 Passed + Live 5/5 (100%) Noisy Benchmark | Approved |
-| 10 | `F10` | BigQuery Per-Transaction Unit Economics Engine & Usage Metering *(Evaluator Priority 3)* | Phase 8 | `F04`, `F05`, `F06`, `F08` | [`docs/features/F10-unit-economics-engine.md`](docs/features/F10-unit-economics-engine.md) | `Implemented – Awaiting Approval` | 52/52 Passed + Live GCP Firestore/BQ Verified | Pending |
-| 11 | `F11` | Frontend Core Shell, PWA, Auth & Field Representative Interface | Phase 4 | `F02`, `F03`, `F04` | [`docs/features/F11-frontend-core-and-rep-ui.md`](docs/features/F11-frontend-core-and-rep-ui.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 10 | `F10` | BigQuery Per-Transaction Unit Economics Engine & Usage Metering *(Evaluator Priority 3)* | Phase 8 | `F04`, `F05`, `F06`, `F08` | [`docs/features/F10-unit-economics-engine.md`](docs/features/F10-unit-economics-engine.md) | `Completed – Approved` | 52/52 Passed + Live GCP Firestore/BQ Verified | Approved |
+| 11 | `F11` | Frontend Core Shell, PWA, Auth & Field Representative Interface | Phase 4 | `F02`, `F03`, `F04` | [`docs/features/F11-frontend-core-and-rep-ui.md`](docs/features/F11-frontend-core-and-rep-ui.md) | `In Progress` | Not Started | Pending |
 | 12 | `F12` | Voice Assistant Primary UI (Real-Time Audio, Transcript & Barge-In Controls) | Phase 4, Phase 5, Phase 6 | `F08`, `F09`, `F11` | [`docs/features/F12-voice-assistant-ui.md`](docs/features/F12-voice-assistant-ui.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 13 | `F13` | Manager (HITL), Administrator, Audit & Unit Economics Dashboards | Phase 4, Phase 7, Phase 8 | `F05`, `F06`, `F10`, `F11` | [`docs/features/F13-management-dashboards-ui.md`](docs/features/F13-management-dashboards-ui.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 14 | `F14` | End-to-End Verification, Security Hardening, Traceability & Cloud Run Deployment Packaging | Phase 9, Phase 10 | `F01`–`F13` | [`docs/features/F14-verification-hardening-deployment.md`](docs/features/F14-verification-hardening-deployment.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
@@ -85,3 +85,4 @@
 | 2026-12-05 | `F09` Implemented | Implemented selectable VAD profiles (`quiet`/`field_noisy`/`high_traffic` tuned with `START_SENSITIVITY_LOW` + `END_SENSITIVITY_HIGH`), real-time `AudioSignalMonitor` (`audio_quality` WS frames), structured `barge_in_events` persistence, `/api/v1/agent/voice/{scenarios,benchmark}`, and repeatable live noisy Hinglish/Tanglish benchmark (`run_voice_benchmark.py`). Verified 49/49 pytest tests and 5/5 (100%) live noisy Vertex AI + Odoo 19.0 scenarios (`docs/VOICE_EVALUATION_REPORT.md`). Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |
 | 2026-12-05 | `F09` Approved | User explicitly approved `F09`. Marked `Completed – Approved` and pushed to `godwin/features`. Starting `F10` (BigQuery Per-Transaction Unit Economics Engine & Usage Metering). |
 | 2026-12-05 | `F10` Implemented | Implemented `CostAssumptions` persistence (Firestore/SQLite), `UnitEconomicsService` (zero-double-counting Vertex AI measured cost math + estimated infra/HITL costs + multi-volume scaling), automatic BigQuery `transaction_usage_costs` metering on ERP commits/failures/HITL decisions, `GET /api/v1/analytics/{overview,transactions,agent-usage,unit-economics}`, `GET/PATCH /api/v1/admin/cost-assumptions`, and `verify_unit_economics.py`. Verified 52/52 pytest tests + live GCP Firestore/BigQuery keyless ADC roundtrip. Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |
+| 2026-12-05 | `F10` Approved | User tested via Swagger UI and explicitly approved `F10`. Marked `Completed – Approved` and pushed to `godwin/features`. Starting `F11` (Frontend Core Shell, PWA, Auth & Field Representative Interface). |
