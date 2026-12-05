@@ -1,6 +1,6 @@
 # F09: Noisy Field Audio Resilience, Real-Time Barge-In & Voice Evaluation Harness *(Evaluator Priority 2)*
 
-- **Status:** Implemented – Awaiting Approval
+- **Status:** Completed – Approved
 - **Master Prompt Mapping:** Phase 6; Sections B.3 (Market Noise Resilience), B.4 (Real-Time Barge-In), C (Priority 2 — Demonstrate Noisy Hinglish Barge-In), K.4 (Voice Tests)
 - **Dependencies:** `F08` (Completed – Approved)
 
