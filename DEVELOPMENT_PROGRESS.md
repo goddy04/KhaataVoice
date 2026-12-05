@@ -16,12 +16,12 @@
 
 | Metric | Value |
 |---|---|
-| **Active Feature** | `F01` — Project Foundation, Configuration & GCP Firestore/BigQuery Persistence Layer (Awaiting Approval) |
+| **Active Feature** | `F02` — Authentication, RBAC & Security Middleware |
 | **Total Features Planned** | 14 |
-| **Completed – Approved** | 0 |
-| **Implemented – Awaiting Approval** | 1 |
-| **In Progress** | 0 |
-| **Pending** | 13 |
+| **Completed – Approved** | 1 |
+| **Implemented – Awaiting Approval** | 0 |
+| **In Progress** | 1 |
+| **Pending** | 12 |
 | **Architecture Decisions** | Finalized (Vertex AI ADC, Live Odoo ERP, Live GCP Firestore & BigQuery) |
 | **Roadmap Status** | Approved |
 
@@ -31,8 +31,8 @@
 
 | Seq | Feature ID | Feature Name | Master Prompt Phase(s) | Dependencies | Feature Documentation | Implementation Status | Automated Testing Status | Approval Status |
 |---|---|---|---|---|---|---|---|---|
-| 1 | `F01` | Project Foundation, Configuration & GCP Firestore/BigQuery Persistence Layer | Phase 1 | None | [`docs/features/F01-project-foundation-and-database.md`](docs/features/F01-project-foundation-and-database.md) | `Implemented – Awaiting Approval` | 14/14 Passed + Live GCP Verified | Awaiting Approval |
-| 2 | `F02` | Authentication, RBAC & Security Middleware | Phase 1, Phase 2 | `F01` | [`docs/features/F02-auth-rbac-security.md`](docs/features/F02-auth-rbac-security.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 1 | `F01` | Project Foundation, Configuration & GCP Firestore/BigQuery Persistence Layer | Phase 1 | None | [`docs/features/F01-project-foundation-and-database.md`](docs/features/F01-project-foundation-and-database.md) | `Completed – Approved` | 14/14 Passed + Live GCP Verified | Approved |
+| 2 | `F02` | Authentication, RBAC & Security Middleware | Phase 1, Phase 2 | `F01` | [`docs/features/F02-auth-rbac-security.md`](docs/features/F02-auth-rbac-security.md) | `In Progress` | Not Started | Pending |
 | 3 | `F03` | Live Odoo ERP Integration Adapter & Retailer Ledger APIs *(Evaluator Priority 1)* | Phase 3 | `F01`, `F02` | [`docs/features/F03-odoo-erp-integration.md`](docs/features/F03-odoo-erp-integration.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 4 | `F04` | Core Transaction Lifecycle, Dynamic Policy Engine & Confirmation Enforcement | Phase 2 | `F01`, `F02`, `F03` | [`docs/features/F04-transaction-policy-confirmation.md`](docs/features/F04-transaction-policy-confirmation.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 5 | `F05` | Immutable BigQuery Audit Pipeline & Admin Management APIs | Phase 2, Phase 7 | `F01`, `F02`, `F04` | [`docs/features/F05-audit-and-admin-apis.md`](docs/features/F05-audit-and-admin-apis.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
@@ -67,3 +67,4 @@
 | 2026-12-05 | Repo Setup | Initialized local Git repo on `main` with `.gitignore` and pushed initial commit (`4327de6`) to `https://github.com/goddy04/KhaataVoice`. |
 | 2026-12-05 | Architecture Finalized | Locked in `ADR-001`–`ADR-006`: Vertex AI via `google-genai` keyless ADC, live Odoo ERP integration, live GCP Firestore (`asia-south1`) & BigQuery (`khaatavoice_audit`) default with `sqlite` offline test fallback, and Odoo-hosted seed policies. |
 | 2026-12-05 | `F01` Implemented | Implemented `F01` backend foundation, 9 domain entities, keyless ADC Cloud Firestore & BigQuery adapters, SQLite test fallback, FastAPI system APIs, and `init_db.py`. Verified 14/14 pytest tests and live GCP Firestore/BigQuery auto-table creation in `khaatavoice-prod`. Status: `Implemented – Awaiting Approval`. |
+| 2026-12-05 | `F01` Approved | User tested and explicitly approved `F01`. Marked `Completed – Approved`. Starting `F02` (Authentication, RBAC & Security Middleware). |
