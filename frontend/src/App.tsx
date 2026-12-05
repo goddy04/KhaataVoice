@@ -10,6 +10,7 @@ import { RetailerDetailPage } from "./pages/RetailerDetailPage";
 import { RetailersPage } from "./pages/RetailersPage";
 import { TransactionReviewPage } from "./pages/TransactionReviewPage";
 import { TransactionsPage } from "./pages/TransactionsPage";
+import { VoiceAssistantPage } from "./pages/VoiceAssistantPage";
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, loading } = useAuth();
@@ -41,6 +42,7 @@ export const AppRoutes: React.FC = () => (
       }
     >
       <Route path="/dashboard" element={<DashboardPage />} />
+      <Route path="/voice" element={<VoiceAssistantPage />} />
       <Route path="/retailers" element={<RetailersPage />} />
       <Route path="/retailers/:retailerId" element={<RetailerDetailPage />} />
       <Route path="/transactions" element={<TransactionsPage />} />

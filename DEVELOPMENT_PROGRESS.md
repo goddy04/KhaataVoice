@@ -19,8 +19,8 @@
 | **Active Feature** | `F12` — Voice Assistant Primary UI (Real-Time Audio, Transcript & Barge-In Controls) |
 | **Total Features Planned** | 14 |
 | **Completed – Approved** | 11 |
-| **Implemented – Awaiting Approval** | 0 |
-| **In Progress** | 1 |
+| **Implemented – Awaiting Approval** | 1 |
+| **In Progress** | 0 |
 | **Pending** | 2 |
 | **Architecture Decisions** | Finalized (Vertex AI ADC, Live Odoo ERP, Live GCP Firestore & BigQuery) |
 | **Roadmap Status** | Approved |
@@ -42,7 +42,7 @@
 | 9 | `F09` | Noisy Field Audio Resilience, Real-Time Barge-In & Voice Evaluation Harness *(Evaluator Priority 2)* | Phase 6 | `F08` | [`docs/features/F09-noisy-hinglish-barge-in.md`](docs/features/F09-noisy-hinglish-barge-in.md) | `Completed – Approved` | 49/49 Passed + Live 5/5 (100%) Noisy Benchmark | Approved |
 | 10 | `F10` | BigQuery Per-Transaction Unit Economics Engine & Usage Metering *(Evaluator Priority 3)* | Phase 8 | `F04`, `F05`, `F06`, `F08` | [`docs/features/F10-unit-economics-engine.md`](docs/features/F10-unit-economics-engine.md) | `Completed – Approved` | 52/52 Passed + Live GCP Firestore/BQ Verified | Approved |
 | 11 | `F11` | Frontend Core Shell, PWA, Auth & Field Representative Interface | Phase 4 | `F02`, `F03`, `F04` | [`docs/features/F11-frontend-core-and-rep-ui.md`](docs/features/F11-frontend-core-and-rep-ui.md) | `Completed – Approved` | 3/3 Vitest + tsc + Vite Build Passed | Approved |
-| 12 | `F12` | Voice Assistant Primary UI (Real-Time Audio, Transcript & Barge-In Controls) | Phase 4, Phase 5, Phase 6 | `F08`, `F09`, `F11` | [`docs/features/F12-voice-assistant-ui.md`](docs/features/F12-voice-assistant-ui.md) | `In Progress` | Not Started | Pending |
+| 12 | `F12` | Voice Assistant Primary UI (Real-Time Audio, Transcript & Barge-In Controls) | Phase 4, Phase 5, Phase 6 | `F08`, `F09`, `F11` | [`docs/features/F12-voice-assistant-ui.md`](docs/features/F12-voice-assistant-ui.md) | `Implemented – Awaiting Approval` | 4/4 Vitest + tsc + Vite Build Passed | Pending |
 | 13 | `F13` | Manager (HITL), Administrator, Audit & Unit Economics Dashboards | Phase 4, Phase 7, Phase 8 | `F05`, `F06`, `F10`, `F11` | [`docs/features/F13-management-dashboards-ui.md`](docs/features/F13-management-dashboards-ui.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 14 | `F14` | End-to-End Verification, Security Hardening, Traceability & Cloud Run Deployment Packaging | Phase 9, Phase 10 | `F01`–`F13` | [`docs/features/F14-verification-hardening-deployment.md`](docs/features/F14-verification-hardening-deployment.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 
@@ -88,3 +88,4 @@
 | 2026-12-05 | `F10` Approved | User tested via Swagger UI and explicitly approved `F10`. Marked `Completed – Approved` and pushed to `godwin/features`. Starting `F11` (Frontend Core Shell, PWA, Auth & Field Representative Interface). |
 | 2026-12-05 | `F11` Implemented | Built React 19 + TypeScript + Vite PWA (`frontend/`) with installable manifest/SW, responsive `AppShell` (live `GCP_LIVE`/`LIVE_ODOO_ERP` badges + notifications popover), Login, Field Rep Dashboard, Live Odoo Retailer Lookup/Ledger, and Transaction Review (pre-commit edits, confirmation guard, HITL escalation, post-commit immutability lock). Verified `tsc --noEmit`, 3/3 Vitest tests, and `vite build`. Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |
 | 2026-12-05 | `F11` Approved | User tested the live frontend PWA and explicitly approved `F11`. Marked `Completed – Approved` and pushed to `godwin/features`. Starting `F12` (Voice Assistant Primary UI). |
+| 2026-12-05 | `F12` Implemented | Built production real-time Voice Assistant UI (`/voice`) with `AudioWorklet` 16 kHz PCM capture + interruptible 24 kHz playback queue, all 11 canonical `SessionState` indicators, VAD profile selector, live `audio_quality`/SNR monitor, streaming Hinglish/Tanglish transcript + text fallback, grounded live Odoo ledger/draft/policy/confirmation/commit/HITL cards, and expandable `F09` noisy benchmark drawer. Verified `tsc --noEmit`, 4/4 Vitest tests, and `vite build`. Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |

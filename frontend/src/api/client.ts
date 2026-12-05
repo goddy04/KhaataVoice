@@ -1,8 +1,10 @@
 import type {
+  AgentSession,
   ApprovalListResponse,
   ERPLedgerSnapshot,
   ERPRetailerSummary,
   HITLException,
+  LiveVoiceConfig,
   LoginResponse,
   NotificationItem,
   NotificationListResponse,
@@ -17,6 +19,7 @@ import type {
   TransactionUpdateResponse,
   TransactionValidationResponse,
   UserPublicProfile,
+  VoiceBenchmarkReport,
 } from "../types/api";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") || "";
@@ -216,7 +219,32 @@ export const api = {
         method: "POST",
       }),
   },
+  agent: {
+    liveConfig: () => apiRequest<LiveVoiceConfig>("/api/v1/agent/live/config"),
+    createSession: (body?: { retailer_id?: string; channel?: string }) =>
+      apiRequest<AgentSession>("/api/v1/agent/sessions", {
+        method: "POST",
+        body: JSON.stringify({ channel: "web_audio_pwa", ...body }),
+      }),
+    closeSession: (sessionId: string, reason = "USER_CLOSED") =>
+      apiRequest<AgentSession>(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/close`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+    voiceBenchmark: () => apiRequest<VoiceBenchmarkReport>("/api/v1/agent/voice/benchmark"),
+  },
 };
+
+export function buildVoiceWebSocketUrl(sessionId: string, vadProfile: string): string {
+  const token = getStoredToken() || "";
+  const qs = `token=${encodeURIComponent(token)}&vad_profile=${encodeURIComponent(vadProfile)}`;
+  if (API_BASE) {
+    const wsBase = API_BASE.replace(/^http/, "ws");
+    return `${wsBase}/ws/v1/agent/sessions/${encodeURIComponent(sessionId)}?${qs}`;
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}/ws/v1/agent/sessions/${encodeURIComponent(sessionId)}?${qs}`;
+}
 
 export function formatINR(amount: string | number | null | undefined): string {
   const num = Number(amount ?? 0);

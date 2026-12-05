@@ -265,3 +265,114 @@ export interface NotificationListResponse {
   unread_count: number;
   notifications: NotificationItem[];
 }
+
+export type SessionState =
+  | "IDLE"
+  | "LISTENING"
+  | "PROCESSING"
+  | "RETRIEVING_LEDGER"
+  | "VALIDATING_POLICY"
+  | "AWAITING_CONFIRMATION"
+  | "AWAITING_MANAGER_APPROVAL"
+  | "COMMITTING"
+  | "COMPLETED"
+  | "FAILED"
+  | "NEEDS_CLARIFICATION";
+
+export type VADProfileName = "quiet" | "field_noisy" | "high_traffic";
+
+export interface VADProfileInfo {
+  name: VADProfileName;
+  description: string;
+  start_sensitivity: string;
+  end_sensitivity: string;
+  prefix_padding_ms: number;
+  silence_duration_ms: number;
+}
+
+export interface LiveVoiceConfig {
+  provider: string;
+  auth_mode: string;
+  live_model: string;
+  voice_name: string;
+  input_audio_format: {
+    encoding: string;
+    sample_rate: number;
+    channels: number;
+    mime_type: string;
+  };
+  output_audio_format: {
+    encoding: string;
+    sample_rate: number;
+    channels: number;
+    mime_type: string;
+  };
+  default_vad_profile: VADProfileName;
+  vad_profiles: Record<VADProfileName, VADProfileInfo>;
+  ws_path_template: string;
+}
+
+export interface AgentSession {
+  id: string;
+  user_id: string;
+  retailer_id: string | null;
+  current_transaction_id: string | null;
+  channel: string;
+  session_status: SessionState;
+  context_metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+}
+
+export interface AudioQualityFrame {
+  rms_dbfs: number;
+  noise_floor_dbfs: number;
+  estimated_snr_db: number;
+  environment_level: "QUIET" | "MODERATE_SHOP" | "HIGH_TRAFFIC_NOISE";
+  speech_detected: boolean;
+  clipping: boolean;
+  low_snr_warning: boolean;
+  vad_profile: VADProfileName;
+}
+
+export interface LiveUsageTelemetry {
+  model_identifier: string;
+  audio_input_seconds: number;
+  audio_output_seconds: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  retry_count: number;
+  interruption_count: number;
+  tool_call_count: number;
+  turns_completed: number;
+  measurement_type: string;
+}
+
+export interface VoiceBenchmarkScenarioResult {
+  scenario_id: string;
+  title: string;
+  language: string;
+  target_snr_db: number;
+  measured_snr_db: number;
+  passed: boolean;
+  latency_seconds: number;
+  input_transcript?: string;
+  agent_transcript?: string;
+  usage?: LiveUsageTelemetry;
+}
+
+export interface VoiceBenchmarkReport {
+  status: "completed" | "not_run";
+  executed_at?: string;
+  model?: string;
+  vad_profile?: string;
+  erp_integration_mode?: string;
+  total_scenarios?: number;
+  passed_count?: number;
+  pass_rate_pct?: number;
+  results?: VoiceBenchmarkScenarioResult[];
+  message?: string;
+}
+

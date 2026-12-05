@@ -54,6 +54,7 @@ export const AppShell: React.FC = () => {
   };
 
   const canCreateDraft = hasPermission("transaction:create:draft");
+  const canUseVoice = hasPermission("agent:session:use");
   const persistenceMode = systemStatus?.persistence?.persistence_mode ?? systemStatus?.config?.persistence_mode;
   const erpMode = systemStatus?.erp?.integration_mode;
 
@@ -81,6 +82,17 @@ export const AppShell: React.FC = () => {
             <LayoutDashboard size={18} />
             Dashboard
           </NavLink>
+
+          {canUseVoice && (
+            <NavLink
+              to="/voice"
+              className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+              onClick={() => setSidebarOpen(false)}
+            >
+              <Mic size={18} />
+              Voice Assistant
+            </NavLink>
+          )}
 
           <NavLink
             to="/retailers"

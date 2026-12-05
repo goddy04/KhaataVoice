@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, PlusCircle, RefreshCw, Store } from "lucide-react";
+import { ArrowRight, Mic, PlusCircle, RefreshCw, Store } from "lucide-react";
 import { api, ApiError, formatDateTime, formatINR } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/FeedbackStates";
 import { StatusBadge } from "../components/StatusBadge";
@@ -48,6 +48,7 @@ export const DashboardPage: React.FC = () => {
   const totalCompleted = transactions.filter((t) => t.transaction_status === "COMPLETED").length;
 
   const canCreateDraft = hasPermission("transaction:create:draft");
+  const canUseVoice = hasPermission("agent:session:use");
 
   return (
     <div className="stack-md">
@@ -65,10 +66,16 @@ export const DashboardPage: React.FC = () => {
             <RefreshCw size={16} />
             Refresh Live ERP
           </button>
+          {canUseVoice && (
+            <Link to="/voice" className="btn btn-primary">
+              <Mic size={16} />
+              Start Voice Transaction
+            </Link>
+          )}
           {canCreateDraft && (
-            <Link to="/transactions/new" className="btn btn-primary">
+            <Link to="/transactions/new" className="btn btn-secondary">
               <PlusCircle size={16} />
-              New Transaction Draft
+              Manual Draft
             </Link>
           )}
         </div>
