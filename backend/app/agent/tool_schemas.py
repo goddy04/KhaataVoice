@@ -139,7 +139,7 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
                 "properties": {
                     "retailer_id": {
                         "type": "STRING",
-                        "description": "Retailer code/ID/name (optional if already set on session).",
+                        "description": "Retailer code (e.g. KV-RET-001) or retailer name. Always include this.",
                     },
                     "cash_received": {
                         "type": "NUMBER",
@@ -159,7 +159,7 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
                         "description": "Optional short description of goods or payment context.",
                     },
                 },
-                "required": ["cash_received", "return_amount", "return_type"],
+                "required": ["retailer_id", "cash_received", "return_amount", "return_type"],
             },
         },
         {

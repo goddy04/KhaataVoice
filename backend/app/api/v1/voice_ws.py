@@ -13,10 +13,12 @@ import asyncio
 import base64
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
 
+from app.agent.audio_resilience import VAD_PROFILES, VOICE_DEMO_SCENARIOS
 from app.agent.governance_gateway import GovernanceAgentGateway
 from app.agent.live_bridge import GeminiLiveBridge
 from app.core.exceptions import (
@@ -58,8 +60,30 @@ def get_live_voice_config(
             "channels": 1,
             "mime_type": f"audio/pcm;rate={settings.audio_output_sample_rate}",
         },
+        "default_vad_profile": settings.gemini_default_vad_profile,
+        "vad_profiles": {k: v.to_dict() for k, v in VAD_PROFILES.items()},
         "ws_path_template": "/ws/v1/agent/sessions/{session_id}",
     }
+
+
+@router.get("/api/v1/agent/voice/scenarios", summary="List repeatable noisy Hinglish/Tanglish demo scenarios")
+def list_voice_demo_scenarios(_user: User = Depends(get_current_user)) -> dict[str, Any]:
+    return {
+        "count": len(VOICE_DEMO_SCENARIOS),
+        "vad_profiles": {k: v.to_dict() for k, v in VAD_PROFILES.items()},
+        "scenarios": VOICE_DEMO_SCENARIOS,
+    }
+
+
+@router.get("/api/v1/agent/voice/benchmark", summary="Return latest measured noisy voice benchmark report")
+def get_voice_benchmark_report(_user: User = Depends(get_current_user)) -> dict[str, Any]:
+    report_path = Path(__file__).resolve().parents[4] / "docs" / "voice_benchmark_latest.json"
+    if not report_path.exists():
+        return {
+            "status": "not_run",
+            "message": "No voice benchmark report found yet. Execute backend/scripts/run_voice_benchmark.py.",
+        }
+    return json.loads(report_path.read_text(encoding="utf-8"))
 
 
 def _extract_ws_token(websocket: WebSocket) -> str | None:
@@ -140,6 +164,7 @@ async def voice_session_ws(websocket: WebSocket, session_id: str) -> None:
             except Exception:
                 pass
 
+    vad_profile = websocket.query_params.get("vad_profile") or websocket.app.state.settings.gemini_default_vad_profile
     bridge = GeminiLiveBridge(
         session_id=session_id,
         actor=user,
@@ -147,6 +172,7 @@ async def voice_session_ws(websocket: WebSocket, session_id: str) -> None:
         settings=websocket.app.state.settings,
         emit=emit_json,
         genai_client=getattr(websocket.app.state, "genai_client_override", None),
+        vad_profile=vad_profile,
     )
 
     try:

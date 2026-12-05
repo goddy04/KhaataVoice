@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     google_cloud_text_location: str = "global"
     gemini_live_model: str = "gemini-live-2.5-flash-native-audio"
     gemini_voice_name: str = "Aoede"
+    gemini_default_vad_profile: Literal["quiet", "field_noisy", "high_traffic"] = "field_noisy"
     audio_input_sample_rate: int = 16000
     audio_output_sample_rate: int = 24000
     gemini_live_max_reconnects: int = 2
@@ -115,6 +116,7 @@ class Settings(BaseSettings):
                 "provider": self.gemini_provider,
                 "live_model": self.gemini_live_model,
                 "voice_name": self.gemini_voice_name,
+                "default_vad_profile": self.gemini_default_vad_profile,
                 "location": self.google_cloud_location,
                 "text_location": self.google_cloud_text_location,
                 "audio_input_sample_rate": self.audio_input_sample_rate,

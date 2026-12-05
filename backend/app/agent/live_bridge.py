@@ -20,6 +20,7 @@ from typing import Any
 
 from google.genai import types
 
+from app.agent.audio_resilience import AudioSignalMonitor, get_vad_profile
 from app.agent.gemini_client import build_live_connect_config, create_genai_client
 from app.agent.governance_gateway import GovernanceAgentGateway
 from app.agent.prompts import build_system_instruction
@@ -103,6 +104,7 @@ class GeminiLiveBridge:
         settings: Settings,
         emit: EmitCallback,
         genai_client: Any | None = None,
+        vad_profile: str | None = None,
     ) -> None:
         self._session_id = session_id
         self._actor = actor
@@ -110,6 +112,12 @@ class GeminiLiveBridge:
         self._settings = settings
         self._emit = emit
         self._client = genai_client or create_genai_client(settings, for_text=False)
+        self._vad_profile = get_vad_profile(vad_profile or settings.gemini_default_vad_profile)
+        self._signal_monitor = AudioSignalMonitor(
+            vad_profile=self._vad_profile.name,
+            sample_rate=settings.audio_input_sample_rate,
+        )
+        self._last_audio_quality: dict[str, Any] | None = None
         self._telemetry = SessionUsageTelemetry(
             model_identifier=settings.gemini_live_model,
             input_sample_rate=settings.audio_input_sample_rate,
@@ -184,10 +192,41 @@ class GeminiLiveBridge:
                 self._run_task.cancel()
         self._persist_telemetry()
 
+    def _record_barge_in_event(self, *, reason: str, interrupted_text: str) -> dict[str, Any]:
+        event_record: dict[str, Any] = {
+            "timestamp": utc_now().isoformat(),
+            "reason": reason,
+            "interrupted_agent_text": interrupted_text,
+            "vad_profile": self._vad_profile.name,
+            "audio_quality": self._last_audio_quality,
+            "transaction_version_at_interrupt": None,
+        }
+        try:
+            ses = self._gateway.session_service.get_session(
+                session_id=self._session_id, user=self._actor
+            )
+            event_record["transaction_version_at_interrupt"] = ses.context_metadata.get(
+                "transaction_version"
+            )
+            events = list(ses.context_metadata.get("barge_in_events") or [])
+            events.append(event_record)
+            self._gateway.session_service.transition_state(
+                session=ses,
+                new_state=SessionState.LISTENING,
+                metadata_updates={"barge_in_events": events[-30:]},
+            )
+        except Exception as exc:
+            logger.warning("Non-fatal error recording barge_in_event: %s", exc)
+        return event_record
+
     async def send_audio_pcm(self, pcm_bytes: bytes) -> None:
         if not pcm_bytes or self._stop_event.is_set():
             return
         self._telemetry.audio_input_bytes += len(pcm_bytes)
+        quality = self._signal_monitor.process_chunk(pcm_bytes)
+        self._last_audio_quality = quality
+        if self._signal_monitor.should_emit_update(min_interval_seconds=0.5):
+            await self._emit({"type": "audio_quality", **quality})
         await self._input_queue.put({"type": "audio_pcm", "data": pcm_bytes})
 
     async def send_audio_stream_end(self) -> None:
@@ -202,8 +241,14 @@ class GeminiLiveBridge:
 
     async def signal_barge_in(self) -> None:
         self._telemetry.interruption_count += 1
-        self._flush_transcript("agent", self._pending_output_transcript, interrupted=True)
-        await self._emit({"type": "interrupted", "reason": "client_barge_in"})
+        interrupted_text = self._flush_transcript(
+            "agent", self._pending_output_transcript, interrupted=True
+        )
+        record = self._record_barge_in_event(
+            reason="client_barge_in", interrupted_text=interrupted_text
+        )
+        await self._emit({"type": "interrupted", "reason": "client_barge_in", "barge_in": record})
+        await self._emit({"type": "state_change", "state": SessionState.LISTENING.value})
 
     async def _sender_loop(self, live_session: Any) -> None:
         mime = f"audio/pcm;rate={self._settings.audio_input_sample_rate}"
@@ -318,17 +363,13 @@ class GeminiLiveBridge:
                 # Native server-side barge-in interruption detected by Gemini VAD
                 if getattr(sc, "interrupted", False):
                     self._telemetry.interruption_count += 1
-                    self._flush_transcript("agent", self._pending_output_transcript, interrupted=True)
-                    await self._emit({"type": "interrupted", "reason": "user_barge_in"})
-                    try:
-                        ses = self._gateway.session_service.get_session(
-                            session_id=self._session_id, user=self._actor
-                        )
-                        self._gateway.session_service.transition_state(
-                            session=ses, new_state=SessionState.LISTENING
-                        )
-                    except Exception:
-                        pass
+                    interrupted_text = self._flush_transcript(
+                        "agent", self._pending_output_transcript, interrupted=True
+                    )
+                    record = self._record_barge_in_event(
+                        reason="user_barge_in", interrupted_text=interrupted_text
+                    )
+                    await self._emit({"type": "interrupted", "reason": "user_barge_in", "barge_in": record})
                     await self._emit({"type": "state_change", "state": SessionState.LISTENING.value})
 
                 # Live input speech transcription (representative Hinglish/Tanglish speech)
@@ -409,6 +450,7 @@ class GeminiLiveBridge:
                 settings=self._settings,
                 system_instruction=system_instruction,
                 resumption_handle=self._resumption_handle,
+                vad_profile=self._vad_profile.name,
             )
             try:
                 async with self._client.aio.live.connect(
@@ -433,6 +475,7 @@ class GeminiLiveBridge:
                             "provider": self._settings.gemini_provider,
                             "input_sample_rate": self._settings.audio_input_sample_rate,
                             "output_sample_rate": self._settings.audio_output_sample_rate,
+                            "vad_profile": self._vad_profile.name,
                             "state": SessionState.LISTENING.value,
                             "attempt": attempt,
                         }

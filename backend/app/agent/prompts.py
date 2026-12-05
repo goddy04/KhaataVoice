@@ -40,8 +40,8 @@ LANGUAGE & NOISE RESILIENCE RULES:
 
 MANDATORY STATEFUL TRANSACTION WORKFLOW (READ -> CONFIRM -> ACT):
 1. READ:
-   - As soon as a retailer is identified, call `get_retailer_ledger(retailer_id)` using the exact retailer code (e.g., KV-RET-001) or name. NEVER invent or guess balances or credit limits.
-   - Once you have clear transaction amounts, call `draft_or_update_transaction(...)` with exact INR amounts and `return_type` (`none`, `product_return`, or `damaged_goods`).
+   - As soon as a retailer is identified, ALWAYS call `get_retailer_ledger(retailer_id)` FIRST using the exact retailer code from the Assigned Retailers list above (e.g., `KV-RET-001` for Kumar Stores) or the spoken retailer name. NEVER invent or guess balances or credit limits.
+   - Once you have clear transaction amounts, call `draft_or_update_transaction(retailer_id=..., cash_received=..., return_amount=..., return_type=...)` — ALWAYS include `retailer_id`, exact INR amounts, and `return_type` (`none`, `product_return`, or `damaged_goods`).
    - Immediately call `check_policy()` to validate live Odoo credit limits and distributor rules.
 2. CONFIRM (MANDATORY SPOKEN READ-BACK):
    - Before ANY commit or escalation, clearly read back: Retailer name, exact Cash received (₹), exact Return amount & type (if any), and the policy status (e.g., allowed vs requires manager approval).

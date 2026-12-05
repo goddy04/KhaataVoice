@@ -7,6 +7,7 @@ from typing import Any
 from google import genai
 from google.genai import types
 
+from app.agent.audio_resilience import get_vad_profile
 from app.agent.tool_schemas import get_gemini_tool_declarations
 from app.core.config import Settings
 from app.core.exceptions import ConfigurationError
@@ -80,10 +81,13 @@ def build_live_connect_config(
     settings: Settings,
     system_instruction: str,
     resumption_handle: str | None = None,
-    silence_duration_ms: int = 700,
-    prefix_padding_ms: int = 200,
+    vad_profile: str | None = None,
 ) -> types.LiveConnectConfig:
-    """Build verified Vertex AI Gemini LiveConnectConfig with native audio, VAD barge-in, and tools."""
+    """Build verified Vertex AI Gemini LiveConnectConfig with native audio, VAD profile, and tools."""
+    profile = get_vad_profile(vad_profile or settings.gemini_default_vad_profile)
+    start_sens = getattr(types.StartSensitivity, profile.start_sensitivity)
+    end_sens = getattr(types.EndSensitivity, profile.end_sensitivity)
+
     return types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
         speech_config=types.SpeechConfig(
@@ -100,8 +104,10 @@ def build_live_connect_config(
         realtime_input_config=types.RealtimeInputConfig(
             automatic_activity_detection=types.AutomaticActivityDetection(
                 disabled=False,
-                prefix_padding_ms=prefix_padding_ms,
-                silence_duration_ms=silence_duration_ms,
+                start_of_speech_sensitivity=start_sens,
+                end_of_speech_sensitivity=end_sens,
+                prefix_padding_ms=profile.prefix_padding_ms,
+                silence_duration_ms=profile.silence_duration_ms,
             ),
             activity_handling=types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
         ),
