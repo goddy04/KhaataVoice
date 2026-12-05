@@ -56,3 +56,29 @@ class DuplicateEntityError(KhaataVoiceError):
             code="DUPLICATE_ENTITY",
             status_code=409,
         )
+
+
+class AuthenticationError(KhaataVoiceError):
+    """Raised when credentials or bearer tokens are missing, invalid, expired, or revoked."""
+
+    def __init__(self, message: str = "Authentication required"):
+        super().__init__(message, code="UNAUTHORIZED", status_code=401)
+
+
+class AuthorizationError(KhaataVoiceError):
+    """Raised when an authenticated actor lacks required role, permission, or resource scope."""
+
+    def __init__(self, message: str = "Insufficient permissions"):
+        super().__init__(message, code="FORBIDDEN", status_code=403)
+
+
+class RateLimitExceededError(KhaataVoiceError):
+    """Raised when a client exceeds configured request rate limits."""
+
+    def __init__(self, retry_after_seconds: int = 60):
+        super().__init__(
+            "Rate limit exceeded. Please retry later.",
+            code="RATE_LIMIT_EXCEEDED",
+            status_code=429,
+        )
+        self.retry_after_seconds = retry_after_seconds

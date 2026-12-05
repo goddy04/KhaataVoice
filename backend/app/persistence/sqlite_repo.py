@@ -124,6 +124,12 @@ CREATE TABLE IF NOT EXISTS transaction_usage_costs (
 );
 CREATE INDEX IF NOT EXISTS idx_costs_txn ON transaction_usage_costs(transaction_id);
 CREATE INDEX IF NOT EXISTS idx_costs_created ON transaction_usage_costs(created_at);
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti TEXT PRIMARY KEY,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT NOT NULL
+);
 """
 
 
@@ -561,6 +567,28 @@ class SQLiteOperationalRepository(OperationalRepository):
         if cur.rowcount == 0:
             raise EntityNotFoundError("HITLException", exc.id)
         return exc
+
+    # ------------------------------------------------------- Token Revocation
+    def revoke_token(self, jti: str, expires_at: datetime) -> None:
+        with self._mgr.lock:
+            self._mgr.conn.execute(
+                """
+                INSERT INTO revoked_tokens (jti, expires_at, revoked_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(jti) DO UPDATE SET
+                    expires_at = excluded.expires_at,
+                    revoked_at = excluded.revoked_at
+                """,
+                (jti, expires_at.isoformat(), utc_now().isoformat()),
+            )
+            self._mgr.conn.commit()
+
+    def is_token_revoked(self, jti: str) -> bool:
+        with self._mgr.lock:
+            row = self._mgr.conn.execute(
+                "SELECT 1 FROM revoked_tokens WHERE jti = ?", (jti,)
+            ).fetchone()
+        return row is not None
 
 
 class SQLiteAnalyticsRepository(AnalyticsRepository):

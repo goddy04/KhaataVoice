@@ -145,6 +145,13 @@ class OperationalRepository(ABC):
     @abstractmethod
     def update_hitl_exception(self, exc: HITLException) -> HITLException: ...
 
+    # --- Token Revocation (Persistent Logout / Session Invalidation) ---
+    @abstractmethod
+    def revoke_token(self, jti: str, expires_at: datetime) -> None: ...
+
+    @abstractmethod
+    def is_token_revoked(self, jti: str) -> bool: ...
+
 
 class AnalyticsRepository(ABC):
     """Contract for compliance audit logs & unit economics (BigQuery in GCP mode; SQLite in offline test mode)."""

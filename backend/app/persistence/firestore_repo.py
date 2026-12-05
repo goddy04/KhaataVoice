@@ -7,6 +7,7 @@ the attached `khaatavoice-backend` Service Account on Cloud Run.
 
 from __future__ import annotations
 
+from datetime import datetime
 import logging
 from typing import Any
 
@@ -46,6 +47,7 @@ class FirestoreOperationalRepository(OperationalRepository):
         "transaction_confirmations": "transaction_confirmations",
         "policy_rules": "policy_rules",
         "hitl_exceptions": "hitl_exceptions",
+        "revoked_tokens": "revoked_tokens",
     }
 
     def __init__(
@@ -383,3 +385,17 @@ class FirestoreOperationalRepository(OperationalRepository):
             raise EntityNotFoundError("HITLException", exc.id)
         ref.set(self._serialize(exc))
         return exc
+
+    # ------------------------------------------------------- Token Revocation
+    def revoke_token(self, jti: str, expires_at: datetime) -> None:
+        self._client.collection(self.COLLECTIONS["revoked_tokens"]).document(jti).set(
+            {
+                "jti": jti,
+                "expires_at": expires_at.isoformat(),
+                "revoked_at": utc_now().isoformat(),
+            }
+        )
+
+    def is_token_revoked(self, jti: str) -> bool:
+        doc = self._client.collection(self.COLLECTIONS["revoked_tokens"]).document(jti).get()
+        return bool(doc.exists)

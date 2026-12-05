@@ -12,12 +12,14 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.v1.auth import router as auth_router
 from app.api.v1.system import router as system_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import KhaataVoiceError
 from app.core.logging import configure_logging
 from app.persistence.factory import create_persistence_bundle
 from app.persistence.interfaces import PersistenceBundle
+from app.security.rate_limit import RateLimitMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +82,15 @@ def create_app(
         allow_headers=["*"],
     )
 
-    # Request tracing & structured access logging
+    # Rate limiting middleware
+    app.add_middleware(
+        RateLimitMiddleware,
+        general_limit=cfg.rate_limit_requests_per_minute,
+        auth_limit=cfg.auth_rate_limit_per_minute,
+        enabled=cfg.rate_limit_enabled,
+    )
+
+    # Request tracing, security headers & structured access logging
     @app.middleware("http")
     async def request_tracing_middleware(request: Request, call_next):
         request_id = request.headers.get("X-Request-ID") or f"req_{uuid4().hex[:12]}"
@@ -88,6 +98,11 @@ def create_app(
         response = await call_next(request)
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path.startswith("/api/v1/auth/"):
+            response.headers["Cache-Control"] = "no-store"
         logger.info(
             "HTTP request completed",
             extra={
@@ -105,8 +120,15 @@ def create_app(
     # Global typed exception handler
     @app.exception_handler(KhaataVoiceError)
     async def khaatavoice_exception_handler(request: Request, exc: KhaataVoiceError):
+        headers = {}
+        if exc.status_code == 401:
+            headers["WWW-Authenticate"] = "Bearer"
+        retry_after = getattr(exc, "retry_after_seconds", None)
+        if retry_after is not None:
+            headers["Retry-After"] = str(retry_after)
         return JSONResponse(
             status_code=exc.status_code,
+            headers=headers,
             content={
                 "error": {
                     "code": exc.code,
@@ -117,6 +139,7 @@ def create_app(
         )
 
     app.include_router(system_router)
+    app.include_router(auth_router)
     return app
 
 

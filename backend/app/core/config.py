@@ -57,10 +57,14 @@ class Settings(BaseSettings):
     odoo_password: str = Field(default="", repr=False)
     odoo_timeout_seconds: int = 15
 
-    # Auth / Security (used starting in F02)
+    # Auth / Security
     jwt_secret_key: str = Field(default="replace-with-strong-random-secret", repr=False)
     jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "khaatavoice-api"
     jwt_access_token_expire_minutes: int = 30
+    rate_limit_enabled: bool = True
+    rate_limit_requests_per_minute: int = 120
+    auth_rate_limit_per_minute: int = 20
 
     @field_validator("log_level")
     @classmethod
