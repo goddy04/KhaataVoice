@@ -1,0 +1,65 @@
+# KhaataVoice — Development Progress Tracker
+
+> **Governance Rule:** This file is the single source of truth for implementation progress across the entire KhaataVoice lifecycle, strictly following `procedureToFollow.md` and `masterPrompt.md`.
+>
+> **Allowed Feature Statuses (Only):**
+> - `Pending`
+> - `In Progress`
+> - `Implemented – Awaiting Approval`
+> - `Completed – Approved`
+>
+> **Approval Rule:** A feature must NEVER be marked `Completed – Approved` until the user has explicitly tested and approved it. Only one feature may be `In Progress` at a time.
+
+---
+
+## Current Status Summary
+
+| Metric | Value |
+|---|---|
+| **Active Feature** | None (Awaiting Roadmap Approval) |
+| **Total Features Planned** | 14 |
+| **Completed – Approved** | 0 |
+| **Implemented – Awaiting Approval** | 0 |
+| **In Progress** | 0 |
+| **Pending** | 14 |
+| **Roadmap Status** | Proposed – Awaiting User Approval |
+
+---
+
+## Feature Implementation Tracker
+
+| Seq | Feature ID | Feature Name | Master Prompt Phase(s) | Dependencies | Feature Documentation | Implementation Status | Automated Testing Status | Approval Status |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `F01` | Project Foundation, Configuration & Persistent Database Layer | Phase 1 | None | [`docs/features/F01-project-foundation-and-database.md`](docs/features/F01-project-foundation-and-database.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 2 | `F02` | Authentication, RBAC & Security Middleware | Phase 1, Phase 2 | `F01` | [`docs/features/F02-auth-rbac-security.md`](docs/features/F02-auth-rbac-security.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 3 | `F03` | Live ERP / Ledger Sandbox Service & Integration Adapter *(Evaluator Priority 1)* | Phase 3 | `F01`, `F02` | [`docs/features/F03-erp-ledger-sandbox.md`](docs/features/F03-erp-ledger-sandbox.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 4 | `F04` | Core Transaction Lifecycle, Dynamic Policy Engine & Confirmation Enforcement | Phase 2 | `F01`, `F02`, `F03` | [`docs/features/F04-transaction-policy-confirmation.md`](docs/features/F04-transaction-policy-confirmation.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 5 | `F05` | Immutable Audit Pipeline & Admin Management APIs | Phase 2, Phase 7 | `F01`, `F02`, `F04` | [`docs/features/F05-audit-and-admin-apis.md`](docs/features/F05-audit-and-admin-apis.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 6 | `F06` | Human-in-the-Loop (HITL) Exception Routing & Manager Approval Workflow | Phase 7 | `F02`, `F04`, `F05` | [`docs/features/F06-hitl-exception-workflow.md`](docs/features/F06-hitl-exception-workflow.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 7 | `F07` | Governance Agent Gateway & Stateful Agentic Tool Loop | Phase 5 | `F02`, `F03`, `F04`, `F05`, `F06` | [`docs/features/F07-governance-agent-gateway.md`](docs/features/F07-governance-agent-gateway.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 8 | `F08` | Gemini Live API Real-Time Voice Streaming & Multilingual Agent | Phase 5 | `F07` | [`docs/features/F08-gemini-live-voice-agent.md`](docs/features/F08-gemini-live-voice-agent.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 9 | `F09` | Noisy Field Audio Resilience, Real-Time Barge-In & Voice Evaluation Harness *(Evaluator Priority 2)* | Phase 6 | `F08` | [`docs/features/F09-noisy-hinglish-barge-in.md`](docs/features/F09-noisy-hinglish-barge-in.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 10 | `F10` | Per-Transaction Unit Economics Engine & Usage Metering *(Evaluator Priority 3)* | Phase 8 | `F04`, `F05`, `F06`, `F08` | [`docs/features/F10-unit-economics-engine.md`](docs/features/F10-unit-economics-engine.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 11 | `F11` | Frontend Core Shell, PWA, Auth & Field Representative Interface | Phase 4 | `F02`, `F03`, `F04` | [`docs/features/F11-frontend-core-and-rep-ui.md`](docs/features/F11-frontend-core-and-rep-ui.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 12 | `F12` | Voice Assistant Primary UI (Real-Time Audio, Transcript & Barge-In Controls) | Phase 4, Phase 5, Phase 6 | `F08`, `F09`, `F11` | [`docs/features/F12-voice-assistant-ui.md`](docs/features/F12-voice-assistant-ui.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 13 | `F13` | Manager (HITL), Administrator, Audit & Unit Economics Dashboards | Phase 4, Phase 7, Phase 8 | `F05`, `F06`, `F10`, `F11` | [`docs/features/F13-management-dashboards-ui.md`](docs/features/F13-management-dashboards-ui.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+| 14 | `F14` | End-to-End Verification, Security Hardening, Traceability & Deployment Packaging | Phase 9, Phase 10 | `F01`–`F13` | [`docs/features/F14-verification-hardening-deployment.md`](docs/features/F14-verification-hardening-deployment.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
+
+---
+
+## Project Documentation Index
+
+- **Master Specification:** [`masterPrompt.md`](masterPrompt.md)
+- **Development Methodology:** [`procedureToFollow.md`](procedureToFollow.md)
+- **Development Roadmap:** [`docs/ROADMAP.md`](docs/ROADMAP.md)
+- **Architecture Decisions Register:** [`docs/ARCHITECTURE_DECISIONS.md`](docs/ARCHITECTURE_DECISIONS.md)
+- **Requirement Traceability Matrix:** [`docs/REQUIREMENT_TRACEABILITY_MATRIX.md`](docs/REQUIREMENT_TRACEABILITY_MATRIX.md)
+- **Feature Docs Directory & Template:** [`docs/features/README.md`](docs/features/README.md)
+
+---
+
+## Change Log
+
+| Date | Event | Details |
+|---|---|---|
+| 2026-12-05 | Initialization | Analysed `masterPrompt.md` and `procedureToFollow.md`. Established 14-feature incremental roadmap, documentation structure, and initial progress tracker. Awaiting user approval to begin `F01`. |
