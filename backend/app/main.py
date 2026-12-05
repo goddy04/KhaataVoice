@@ -8,6 +8,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
+from typing import Any
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -20,6 +22,7 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.retailers import router as retailers_router
 from app.api.v1.system import router as system_router
 from app.api.v1.transactions import router as transactions_router
+from app.api.v1.voice_ws import router as voice_ws_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import KhaataVoiceError
 from app.core.logging import configure_logging
@@ -37,6 +40,7 @@ def create_app(
     settings: Settings | None = None,
     persistence_override: PersistenceBundle | None = None,
     erp_override: ERPIntegrationAdapter | None = None,
+    genai_client_override: Any | None = None,
 ) -> FastAPI:
     """Create and configure the KhaataVoice FastAPI application."""
     cfg = settings or get_settings()
@@ -47,6 +51,7 @@ def create_app(
         app.state.settings = cfg
         app.state.persistence_startup_error = None
         app.state.erp = erp_override if erp_override is not None else create_erp_adapter(cfg)
+        app.state.genai_client_override = genai_client_override
         bundle = persistence_override
         try:
             if bundle is None:
@@ -160,6 +165,7 @@ def create_app(
     app.include_router(approvals_router)
     app.include_router(notifications_router)
     app.include_router(agent_sessions_router)
+    app.include_router(voice_ws_router)
     return app
 
 

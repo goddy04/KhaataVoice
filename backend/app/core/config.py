@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     gemini_provider: Literal["vertexai", "ai_studio"] = "vertexai"
     google_cloud_location: str = "us-central1"
     google_cloud_text_location: str = "global"
+    gemini_live_model: str = "gemini-live-2.5-flash-native-audio"
+    gemini_voice_name: str = "Aoede"
+    audio_input_sample_rate: int = 16000
+    audio_output_sample_rate: int = 24000
+    gemini_live_max_reconnects: int = 2
     gemini_api_key: str | None = Field(default=None, repr=False)
 
     # Live Odoo ERP Integration
@@ -108,8 +113,12 @@ class Settings(BaseSettings):
             },
             "gemini": {
                 "provider": self.gemini_provider,
+                "live_model": self.gemini_live_model,
+                "voice_name": self.gemini_voice_name,
                 "location": self.google_cloud_location,
                 "text_location": self.google_cloud_text_location,
+                "audio_input_sample_rate": self.audio_input_sample_rate,
+                "audio_output_sample_rate": self.audio_output_sample_rate,
                 "auth_mode": "ADC_KEYLESS" if self.gemini_provider == "vertexai" else "API_KEY",
             },
             "erp": {

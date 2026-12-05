@@ -16,11 +16,11 @@
 
 | Metric | Value |
 |---|---|
-| **Active Feature** | `F08` — Vertex AI Gemini Live Voice Streaming & Multilingual Agent |
+| **Active Feature** | `F08` — Vertex AI Gemini Live Voice Streaming & Multilingual Agent (Awaiting Approval) |
 | **Total Features Planned** | 14 |
 | **Completed – Approved** | 7 |
-| **Implemented – Awaiting Approval** | 0 |
-| **In Progress** | 1 |
+| **Implemented – Awaiting Approval** | 1 |
+| **In Progress** | 0 |
 | **Pending** | 6 |
 | **Architecture Decisions** | Finalized (Vertex AI ADC, Live Odoo ERP, Live GCP Firestore & BigQuery) |
 | **Roadmap Status** | Approved |
@@ -38,7 +38,7 @@
 | 5 | `F05` | Immutable BigQuery Audit Pipeline & Admin Management APIs | Phase 2, Phase 7 | `F01`, `F02`, `F04` | [`docs/features/F05-audit-and-admin-apis.md`](docs/features/F05-audit-and-admin-apis.md) | `Completed – Approved` | 34/34 Passed (4 F05 + 30 F01–F04) | Approved |
 | 6 | `F06` | Human-in-the-Loop (HITL) Exception Routing & Manager Approval Workflow | Phase 7 | `F02`, `F04`, `F05` | [`docs/features/F06-hitl-exception-workflow.md`](docs/features/F06-hitl-exception-workflow.md) | `Completed – Approved` | 37/37 Passed (3 F06 + 34 F01–F05) | Approved |
 | 7 | `F07` | Governance Agent Gateway & Stateful Agentic Tool Loop | Phase 5 | `F02`, `F03`, `F04`, `F05`, `F06` | [`docs/features/F07-governance-agent-gateway.md`](docs/features/F07-governance-agent-gateway.md) | `Completed – Approved` | 40/40 Passed (3 F07 + 37 F01–F06) | Approved |
-| 8 | `F08` | Vertex AI Gemini Live Voice Streaming & Multilingual Agent | Phase 5 | `F07` | [`docs/features/F08-gemini-live-voice-agent.md`](docs/features/F08-gemini-live-voice-agent.md) | `In Progress` | Not Started | Pending |
+| 8 | `F08` | Vertex AI Gemini Live Voice Streaming & Multilingual Agent | Phase 5 | `F07` | [`docs/features/F08-gemini-live-voice-agent.md`](docs/features/F08-gemini-live-voice-agent.md) | `Implemented – Awaiting Approval` | 44/44 Passed + Live Vertex AI Verified | Awaiting Approval |
 | 9 | `F09` | Noisy Field Audio Resilience, Real-Time Barge-In & Voice Evaluation Harness *(Evaluator Priority 2)* | Phase 6 | `F08` | [`docs/features/F09-noisy-hinglish-barge-in.md`](docs/features/F09-noisy-hinglish-barge-in.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 10 | `F10` | BigQuery Per-Transaction Unit Economics Engine & Usage Metering *(Evaluator Priority 3)* | Phase 8 | `F04`, `F05`, `F06`, `F08` | [`docs/features/F10-unit-economics-engine.md`](docs/features/F10-unit-economics-engine.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 11 | `F11` | Frontend Core Shell, PWA, Auth & Field Representative Interface | Phase 4 | `F02`, `F03`, `F04` | [`docs/features/F11-frontend-core-and-rep-ui.md`](docs/features/F11-frontend-core-and-rep-ui.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
@@ -80,3 +80,4 @@
 | 2026-12-05 | `F06` Approved | User tested and explicitly approved `F06`. Marked `Completed – Approved` and pushed to `godwin/features`. Starting `F07` (Governance Agent Gateway & Stateful Agentic Tool Loop). |
 | 2026-12-05 | `F07` Implemented | Implemented `GovernanceAgentGateway`, strict tool contracts + Gemini function declarations, persisted 11-state `AgentSessionService`, timeout/allowlist/RBAC enforcement, and `/api/v1/agent/*` APIs. Verified 40/40 pytest tests. Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |
 | 2026-12-05 | `F07` Approved | User tested and explicitly approved `F07`. Marked `Completed – Approved` and pushed to `godwin/features`. Starting `F08` (Vertex AI Gemini Live Voice Streaming & Multilingual Agent). |
+| 2026-12-05 | `F08` Implemented | Implemented keyless ADC `google-genai` Vertex AI Live client (`gemini-live-2.5-flash-native-audio`), Hinglish/Tanglish prompt & VAD config, `GeminiLiveBridge` wired onto `GovernanceAgentGateway` with measured telemetry & reconnect recovery, authenticated `WS /ws/v1/agent/sessions/{id}`, and `verify_gemini_live.py`. Verified 44/44 pytest tests + live Hinglish Vertex AI + Odoo 19.0 roundtrip (`8.75s` audio, `2,100` measured tokens). Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |
