@@ -1,0 +1,111 @@
+"""Canonical enums defined across masterPrompt.md Sections B, D, F, and H."""
+
+from enum import StrEnum
+
+
+class UserRole(StrEnum):
+    FIELD_REPRESENTATIVE = "FIELD_REPRESENTATIVE"
+    DELIVERY_REPRESENTATIVE = "DELIVERY_REPRESENTATIVE"
+    SALES_MANAGER = "SALES_MANAGER"
+    DISTRIBUTOR_ADMIN = "DISTRIBUTOR_ADMIN"
+    AUDITOR = "AUDITOR"
+
+
+class UserStatus(StrEnum):
+    ACTIVE = "ACTIVE"
+    INACTIVE = "INACTIVE"
+    SUSPENDED = "SUSPENDED"
+
+
+class AccountStatus(StrEnum):
+    ACTIVE = "ACTIVE"
+    CREDIT_HOLD = "CREDIT_HOLD"
+    RESTRICTED = "RESTRICTED"
+    INACTIVE = "INACTIVE"
+
+
+class TransactionType(StrEnum):
+    CASH_PAYMENT = "CASH_PAYMENT"
+    PRODUCT_RETURN = "PRODUCT_RETURN"
+    DAMAGED_GOODS_RETURN = "DAMAGED_GOODS_RETURN"
+    COMBINED_PAYMENT_AND_RETURN = "COMBINED_PAYMENT_AND_RETURN"
+
+
+class ReturnType(StrEnum):
+    NONE = "none"
+    PRODUCT_RETURN = "product_return"
+    DAMAGED_GOODS = "damaged_goods"
+
+
+class TransactionStatus(StrEnum):
+    DRAFT = "DRAFT"
+    VALIDATED = "VALIDATED"
+    AWAITING_CONFIRMATION = "AWAITING_CONFIRMATION"
+    CONFIRMED = "CONFIRMED"
+    AWAITING_MANAGER_APPROVAL = "AWAITING_MANAGER_APPROVAL"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    COMMITTING = "COMMITTING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
+class SessionState(StrEnum):
+    """All 11 explicit conversational states from masterPrompt.md Section D.6."""
+
+    IDLE = "IDLE"
+    LISTENING = "LISTENING"
+    PROCESSING = "PROCESSING"
+    RETRIEVING_LEDGER = "RETRIEVING_LEDGER"
+    VALIDATING_POLICY = "VALIDATING_POLICY"
+    AWAITING_CONFIRMATION = "AWAITING_CONFIRMATION"
+    AWAITING_MANAGER_APPROVAL = "AWAITING_MANAGER_APPROVAL"
+    COMMITTING = "COMMITTING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+    NEEDS_CLARIFICATION = "NEEDS_CLARIFICATION"
+
+
+class ConfirmationStatus(StrEnum):
+    PENDING = "PENDING"
+    CONFIRMED = "CONFIRMED"
+    INVALIDATED = "INVALIDATED"
+    EXPIRED = "EXPIRED"
+
+
+class PolicyType(StrEnum):
+    CREDIT_LIMIT = "CREDIT_LIMIT"
+    RETURN_CAP = "RETURN_CAP"
+    TRANSACTION_TYPE_RESTRICTION = "TRANSACTION_TYPE_RESTRICTION"
+    APPROVAL_THRESHOLD = "APPROVAL_THRESHOLD"
+    RETAILER_STATUS = "RETAILER_STATUS"
+
+
+class ApprovalRequirement(StrEnum):
+    NONE = "NONE"
+    MANAGER_APPROVAL = "MANAGER_APPROVAL"
+    BLOCK = "BLOCK"
+
+
+class ApprovalStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    EXPIRED = "EXPIRED"
+
+
+class ActorType(StrEnum):
+    USER = "USER"
+    AGENT = "AGENT"
+    SYSTEM = "SYSTEM"
+    MANAGER = "MANAGER"
+    ADMIN = "ADMIN"
+
+
+class MeasurementType(StrEnum):
+    """Distinguishes real metered values from configured estimates (Section C Priority 3)."""
+
+    MEASURED = "MEASURED"
+    ESTIMATED = "ESTIMATED"
+    MIXED = "MIXED"

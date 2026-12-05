@@ -1,0 +1,58 @@
+"""Domain and persistence exception hierarchy for KhaataVoice."""
+
+
+class KhaataVoiceError(Exception):
+    """Base application exception."""
+
+    def __init__(self, message: str, *, code: str = "INTERNAL_ERROR", status_code: int = 500):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.status_code = status_code
+
+
+class ConfigurationError(KhaataVoiceError):
+    """Raised when required configuration is missing or invalid."""
+
+    def __init__(self, message: str):
+        super().__init__(message, code="CONFIGURATION_ERROR", status_code=500)
+
+
+class PersistenceError(KhaataVoiceError):
+    """Raised on database or analytics storage failures."""
+
+    def __init__(self, message: str):
+        super().__init__(message, code="PERSISTENCE_ERROR", status_code=503)
+
+
+class EntityNotFoundError(KhaataVoiceError):
+    """Raised when a requested domain record does not exist."""
+
+    def __init__(self, entity: str, identifier: str):
+        super().__init__(
+            f"{entity} '{identifier}' not found",
+            code="ENTITY_NOT_FOUND",
+            status_code=404,
+        )
+
+
+class DuplicateIdempotencyKeyError(KhaataVoiceError):
+    """Raised when attempting to persist a transaction with an existing idempotency key."""
+
+    def __init__(self, idempotency_key: str):
+        super().__init__(
+            f"Transaction with idempotency_key '{idempotency_key}' already exists",
+            code="DUPLICATE_IDEMPOTENCY_KEY",
+            status_code=409,
+        )
+
+
+class DuplicateEntityError(KhaataVoiceError):
+    """Raised when a unique constraint (e.g., email/username) is violated."""
+
+    def __init__(self, entity: str, field: str, value: str):
+        super().__init__(
+            f"{entity} with {field} '{value}' already exists",
+            code="DUPLICATE_ENTITY",
+            status_code=409,
+        )

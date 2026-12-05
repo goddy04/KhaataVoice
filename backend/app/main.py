@@ -1,0 +1,123 @@
+"""KhaataVoice FastAPI application factory."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.v1.system import router as system_router
+from app.core.config import Settings, get_settings
+from app.core.exceptions import KhaataVoiceError
+from app.core.logging import configure_logging
+from app.persistence.factory import create_persistence_bundle
+from app.persistence.interfaces import PersistenceBundle
+
+logger = logging.getLogger(__name__)
+
+
+def create_app(
+    settings: Settings | None = None,
+    persistence_override: PersistenceBundle | None = None,
+) -> FastAPI:
+    """Create and configure the KhaataVoice FastAPI application."""
+    cfg = settings or get_settings()
+    configure_logging(cfg.log_level)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.settings = cfg
+        app.state.persistence_startup_error = None
+        bundle = persistence_override
+        try:
+            if bundle is None:
+                bundle = create_persistence_bundle(cfg)
+            bundle.initialize()
+            app.state.persistence = bundle
+            logger.info(
+                "KhaataVoice backend started",
+                extra={"context": {"persistence_mode": bundle.mode, "app_env": cfg.app_env}},
+            )
+        except Exception as exc:
+            app.state.persistence = bundle
+            app.state.persistence_startup_error = str(exc)
+            logger.error(
+                "Persistence initialization failed during startup: %s",
+                exc,
+                extra={"context": {"persistence_mode": cfg.persistence_mode_label}},
+            )
+
+        yield
+
+        if getattr(app.state, "persistence", None) is not None:
+            app.state.persistence.close()
+            logger.info("KhaataVoice persistence connections closed")
+
+    app = FastAPI(
+        title=f"{cfg.app_name} API",
+        version=cfg.app_version,
+        description=(
+            "AI-powered real-time multilingual voice transaction platform for "
+            "FMCG field distribution with live Odoo ERP, Cloud Firestore, BigQuery, "
+            "and Vertex AI Gemini Live integration."
+        ),
+        lifespan=lifespan,
+    )
+    app.state.settings = cfg
+
+    # CORS
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Request tracing & structured access logging
+    @app.middleware("http")
+    async def request_tracing_middleware(request: Request, call_next):
+        request_id = request.headers.get("X-Request-ID") or f"req_{uuid4().hex[:12]}"
+        start = time.perf_counter()
+        response = await call_next(request)
+        duration_ms = round((time.perf_counter() - start) * 1000, 2)
+        response.headers["X-Request-ID"] = request_id
+        logger.info(
+            "HTTP request completed",
+            extra={
+                "context": {
+                    "request_id": request_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "duration_ms": duration_ms,
+                }
+            },
+        )
+        return response
+
+    # Global typed exception handler
+    @app.exception_handler(KhaataVoiceError)
+    async def khaatavoice_exception_handler(request: Request, exc: KhaataVoiceError):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "path": request.url.path,
+                }
+            },
+        )
+
+    app.include_router(system_router)
+    return app
+
+
+app = create_app()
