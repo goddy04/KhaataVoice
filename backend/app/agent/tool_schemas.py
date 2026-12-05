@@ -1,0 +1,255 @@
+"""Strict Pydantic v2 tool contracts (Section D.5) and Gemini Live function declarations."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.enums import ReturnType, SessionState
+
+
+class ToolArgsBase(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class GetRetailerLedgerArgs(ToolArgsBase):
+    retailer_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=150,
+        description="Retailer code (e.g. KV-RET-001), Odoo partner ID, or retailer name.",
+    )
+
+
+class DraftOrUpdateTransactionArgs(ToolArgsBase):
+    retailer_id: str | None = Field(
+        default=None,
+        max_length=150,
+        description="Retailer code/ID/name (defaults to active session retailer when updating).",
+    )
+    cash_received: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    return_amount: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    return_type: ReturnType = Field(default=ReturnType.NONE)
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class CheckPolicyArgs(ToolArgsBase):
+    transaction_id: str | None = Field(
+        default=None,
+        description="Transaction ID to validate (defaults to active session transaction).",
+    )
+
+
+class RecordConfirmationArgs(ToolArgsBase):
+    confirmation_text: str = Field(
+        ...,
+        min_length=3,
+        max_length=1000,
+        description="Exact spoken read-back summary confirmed by the representative.",
+    )
+    expected_version: int = Field(
+        ...,
+        ge=1,
+        description="Exact transaction_version confirmed by the representative.",
+    )
+    transaction_id: str | None = Field(
+        default=None,
+        description="Transaction ID being confirmed (defaults to active session transaction).",
+    )
+
+
+class CommitTxnArgs(ToolArgsBase):
+    transaction_id: str | None = Field(
+        default=None,
+        description="Transaction ID to commit (defaults to active session transaction).",
+    )
+    confirmation_id: str = Field(
+        ...,
+        min_length=1,
+        description="Confirmation ID returned by record_confirmation() for the exact current version.",
+    )
+    idempotency_key: str | None = Field(default=None, min_length=4, max_length=128)
+
+
+class EscalateHITLArgs(ToolArgsBase):
+    transaction_id: str | None = Field(
+        default=None,
+        description="Transaction ID to escalate (defaults to active session transaction).",
+    )
+    policy_violation: str | None = Field(default=None, max_length=150)
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+ALLOWED_TOOL_SCHEMAS: dict[str, type[ToolArgsBase]] = {
+    "get_retailer_ledger": GetRetailerLedgerArgs,
+    "draft_or_update_transaction": DraftOrUpdateTransactionArgs,
+    "check_policy": CheckPolicyArgs,
+    "record_confirmation": RecordConfirmationArgs,
+    "commit_txn": CommitTxnArgs,
+    "escalate_hitl": EscalateHITLArgs,
+}
+
+
+class ToolExecutionResult(BaseModel):
+    """Structured governed response returned to Gemini and the REST/WS gateway."""
+
+    tool_name: str
+    ok: bool
+    session_state: SessionState
+    data: dict[str, Any] = Field(default_factory=dict)
+    error_code: str | None = None
+    error_message: str | None = None
+    duration_ms: float = 0.0
+    executed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+def get_gemini_tool_declarations() -> list[dict[str, Any]]:
+    """Return official google-genai FunctionDeclaration dicts for all governed tools."""
+    return [
+        {
+            "name": "get_retailer_ledger",
+            "description": (
+                "Retrieve the authoritative live retailer ledger from Odoo ERP including "
+                "outstanding balance, credit limit, available credit, account status, and recent transactions."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "retailer_id": {
+                        "type": "STRING",
+                        "description": "Retailer code (e.g. KV-RET-001), Odoo ID, or retailer name (e.g. Kumar Stores).",
+                    }
+                },
+                "required": ["retailer_id"],
+            },
+        },
+        {
+            "name": "draft_or_update_transaction",
+            "description": (
+                "Create a new draft transaction or update the active session's draft when the representative "
+                "corrects an amount or adds a return. Updating automatically increments transaction_version and "
+                "invalidates any prior confirmation."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "retailer_id": {
+                        "type": "STRING",
+                        "description": "Retailer code/ID/name (optional if already set on session).",
+                    },
+                    "cash_received": {
+                        "type": "NUMBER",
+                        "description": "Cash collected from retailer in INR (>= 0).",
+                    },
+                    "return_amount": {
+                        "type": "NUMBER",
+                        "description": "Value of returned or damaged goods in INR (>= 0).",
+                    },
+                    "return_type": {
+                        "type": "STRING",
+                        "enum": ["none", "product_return", "damaged_goods"],
+                        "description": "Category of return; required if return_amount > 0.",
+                    },
+                    "notes": {
+                        "type": "STRING",
+                        "description": "Optional short description of goods or payment context.",
+                    },
+                },
+                "required": ["cash_received", "return_amount", "return_type"],
+            },
+        },
+        {
+            "name": "check_policy",
+            "description": (
+                "Validate the active transaction against live Odoo credit limits and distributor policy rules. "
+                "Returns ALLOWED, REQUIRES_APPROVAL, or BLOCKED with exact explanation."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "transaction_id": {
+                        "type": "STRING",
+                        "description": "Optional transaction ID (defaults to active session transaction).",
+                    }
+                },
+            },
+        },
+        {
+            "name": "record_confirmation",
+            "description": (
+                "Record explicit confirmation ONLY AFTER reading back the exact retailer name, amounts, "
+                "and return details to the representative and receiving their clear spoken agreement."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "confirmation_text": {
+                        "type": "STRING",
+                        "description": "Exact read-back summary confirmed by the representative.",
+                    },
+                    "expected_version": {
+                        "type": "INTEGER",
+                        "description": "Exact transaction_version being confirmed.",
+                    },
+                    "transaction_id": {
+                        "type": "STRING",
+                        "description": "Optional transaction ID (defaults to active session transaction).",
+                    },
+                },
+                "required": ["confirmation_text", "expected_version"],
+            },
+        },
+        {
+            "name": "commit_txn",
+            "description": (
+                "Commit a policy-validated, explicitly confirmed transaction to the live Odoo ERP. "
+                "Never call before record_confirmation() succeeds."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "transaction_id": {
+                        "type": "STRING",
+                        "description": "Optional transaction ID (defaults to active session transaction).",
+                    },
+                    "confirmation_id": {
+                        "type": "STRING",
+                        "description": "Confirmation ID returned by record_confirmation().",
+                    },
+                    "idempotency_key": {
+                        "type": "STRING",
+                        "description": "Optional idempotency key matching the transaction.",
+                    },
+                },
+                "required": ["confirmation_id"],
+            },
+        },
+        {
+            "name": "escalate_hitl",
+            "description": (
+                "Escalate a transaction that received REQUIRES_APPROVAL from check_policy() to an "
+                "authorized Sales Manager for Human-in-the-Loop approval."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "transaction_id": {
+                        "type": "STRING",
+                        "description": "Optional transaction ID (defaults to active session transaction).",
+                    },
+                    "policy_violation": {
+                        "type": "STRING",
+                        "description": "Violated policy ID from check_policy().",
+                    },
+                    "reason": {
+                        "type": "STRING",
+                        "description": "Clear summary of why manager approval is needed.",
+                    },
+                },
+            },
+        },
+    ]

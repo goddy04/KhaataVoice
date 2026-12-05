@@ -1,0 +1,433 @@
+"""Automated unit, workflow, and security tests for F07: Governance Agent Gateway & Session Loop."""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import pytest
+
+from app.agent.tool_schemas import get_gemini_tool_declarations
+from app.core.config import Settings
+from app.main import create_app
+from app.models.entities import User
+from app.models.enums import UserRole
+from app.persistence.factory import create_persistence_bundle
+from app.security.passwords import hash_password
+from tests.test_f03_odoo_erp import _make_adapter
+
+
+def _seed_user(
+    db_path: Path,
+    *,
+    email: str,
+    role: UserRole,
+    retailers: list[str] | None = None,
+) -> User:
+    cfg = Settings(_env_file=None, data_backend="sqlite", sqlite_db_path=str(db_path))
+    bundle = create_persistence_bundle(cfg)
+    bundle.initialize()
+    try:
+        return bundle.operational.create_user(
+            User(
+                name=f"User {email}",
+                email=email,
+                auth_identifier=f"local:{email}",
+                password_hash=hash_password("AgentPass#2026"),
+                role=role,
+                assigned_distributor="dist_01",
+                assigned_retailer_ids=retailers or [],
+            )
+        )
+    finally:
+        bundle.close()
+
+
+async def _login(client: httpx.AsyncClient, email: str) -> dict[str, str]:
+    resp = await client.post("/api/v1/auth/login", json={"email": email, "password": "AgentPass#2026"})
+    assert resp.status_code == 200
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+# ---------------------------------------------------------------------------
+# 1. Full Governed READ -> CONFIRM -> ACT Loop Through Agent Session API
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_governed_agent_loop_read_confirm_act_and_close(tmp_path: Path) -> None:
+    db_file = tmp_path / "f07_loop.db"
+    _seed_user(db_file, email="rep@dist.in", role=UserRole.FIELD_REPRESENTATIVE, retailers=["KV-RET-001"])
+    _seed_user(db_file, email="aud@dist.in", role=UserRole.AUDITOR)
+
+    adapter, _ = _make_adapter()
+    cfg = Settings(
+        _env_file=None,
+        data_backend="sqlite",
+        sqlite_db_path=str(db_file),
+        jwt_secret_key="f07-loop-secret-key-at-least-32-bytes-long",
+    )
+    app = create_app(settings=cfg, erp_override=adapter)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            rep_h = await _login(client, "rep@dist.in")
+            aud_h = await _login(client, "aud@dist.in")
+
+            # Verify Gemini tool declarations endpoint
+            r_tools = await client.get("/api/v1/agent/tools", headers=rep_h)
+            assert r_tools.status_code == 200
+            assert r_tools.json()["count"] == 6
+            assert len(get_gemini_tool_declarations()) == 6
+
+            # 1. Start session -> IDLE
+            r_ses = await client.post("/api/v1/agent/sessions", headers=rep_h, json={"channel": "web_audio_pwa"})
+            assert r_ses.status_code == 201
+            ses_id = r_ses.json()["id"]
+            assert r_ses.json()["session_status"] == "IDLE"
+
+            # 2. Append Hinglish transcript
+            r_tr = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TRANSCRIPT_APPEND",
+                    "speaker": "representative",
+                    "text": "Kumar Stores se 10,000 cash mila aur 2,000 ka damaged carton return hai.",
+                    "language_hint": "hinglish",
+                },
+            )
+            assert r_tr.status_code == 200
+
+            # 3. READ: get_retailer_ledger
+            r_led = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "get_retailer_ledger",
+                    "arguments": {"retailer_id": "KV-RET-001"},
+                },
+            )
+            assert r_led.status_code == 200
+            assert r_led.json()["tool_result"]["ok"] is True
+            assert Decimal(r_led.json()["tool_result"]["data"]["outstanding_balance"]) == Decimal("18500.00")
+
+            # 4. READ: draft_or_update_transaction
+            r_dr = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {
+                        "cash_received": 10000,
+                        "return_amount": 2000,
+                        "return_type": "damaged_goods",
+                        "notes": "Damaged carton return",
+                    },
+                },
+            )
+            assert r_dr.status_code == 200
+            txn_id = r_dr.json()["tool_result"]["data"]["transaction"]["id"]
+
+            # 5. READ: check_policy -> ALLOWED, session AWAITING_CONFIRMATION
+            r_pol = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={"event_type": "TOOL_CALL", "tool_name": "check_policy", "arguments": {}},
+            )
+            assert r_pol.status_code == 200
+            assert r_pol.json()["tool_result"]["data"]["decision"] == "ALLOWED"
+            assert r_pol.json()["session"]["session_status"] == "AWAITING_CONFIRMATION"
+
+            # 6. CONFIRM: record_confirmation for v1
+            r_cnf = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "record_confirmation",
+                    "arguments": {
+                        "confirmation_text": "₹10,000 cash and ₹2,000 damaged return for Kumar Stores",
+                        "expected_version": 1,
+                    },
+                },
+            )
+            assert r_cnf.status_code == 200
+            conf_id = r_cnf.json()["tool_result"]["data"]["confirmation"]["id"]
+
+            # 7. ACT: commit_txn -> COMPLETED + updated ERP balance 6,500
+            r_cmt = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "commit_txn",
+                    "arguments": {"transaction_id": txn_id, "confirmation_id": conf_id},
+                },
+            )
+            assert r_cmt.status_code == 200
+            assert r_cmt.json()["session"]["session_status"] == "COMPLETED"
+            assert Decimal(r_cmt.json()["tool_result"]["data"]["erp_result"]["updated_outstanding_balance"]) == Decimal("6500.00")
+
+            # 8. Inspect persisted session detail
+            r_det = await client.get(f"/api/v1/agent/sessions/{ses_id}", headers=rep_h)
+            assert r_det.status_code == 200
+            assert len(r_det.json()["session"]["context_metadata"]["tool_invocations"]) == 5
+            assert r_det.json()["active_transaction"]["transaction_status"] == "COMPLETED"
+
+            # 9. Close session -> subsequent events rejected 409
+            r_cls = await client.post(f"/api/v1/agent/sessions/{ses_id}/close", headers=rep_h)
+            assert r_cls.status_code == 200
+            assert r_cls.json()["ended_at"] is not None
+
+            r_after = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={"event_type": "STATE_TRANSITION", "target_state": "LISTENING"},
+            )
+            assert r_after.status_code == 409
+
+            # 10. Audit hash chain intact across all agent tool invocations
+            assert (await client.get("/api/v1/audit/verify", headers=aud_h)).json()["intact"] is True
+
+
+# ---------------------------------------------------------------------------
+# 2. Barge-In Correction Invalidation & HITL Escalation Through Gateway
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_gateway_barge_in_correction_and_hitl_escalation(tmp_path: Path) -> None:
+    db_file = tmp_path / "f07_bargein_hitl.db"
+    _seed_user(
+        db_file,
+        email="rep@dist.in",
+        role=UserRole.FIELD_REPRESENTATIVE,
+        retailers=["KV-RET-001", "KV-RET-003"],
+    )
+    mgr = _seed_user(db_file, email="mgr@dist.in", role=UserRole.SALES_MANAGER)
+
+    adapter, _ = _make_adapter()
+    cfg = Settings(
+        _env_file=None,
+        data_backend="sqlite",
+        sqlite_db_path=str(db_file),
+        jwt_secret_key="f07-barge-secret-key-at-least-32-bytes-long",
+    )
+    app = create_app(settings=cfg, erp_override=adapter)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            rep_h = await _login(client, "rep@dist.in")
+
+            # --- Part A: Barge-In Correction invalidates v1 confirmation ---
+            ses1 = (await client.post("/api/v1/agent/sessions", headers=rep_h, json={})).json()["id"]
+            await client.post(
+                f"/api/v1/agent/sessions/{ses1}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {"retailer_id": "KV-RET-001", "cash_received": 10000, "return_amount": 0, "return_type": "none"},
+                },
+            )
+            await client.post(
+                f"/api/v1/agent/sessions/{ses1}/events",
+                headers=rep_h,
+                json={"event_type": "TOOL_CALL", "tool_name": "check_policy", "arguments": {}},
+            )
+            conf_v1 = (
+                await client.post(
+                    f"/api/v1/agent/sessions/{ses1}/events",
+                    headers=rep_h,
+                    json={
+                        "event_type": "TOOL_CALL",
+                        "tool_name": "record_confirmation",
+                        "arguments": {"confirmation_text": "₹10,000 cash", "expected_version": 1},
+                    },
+                )
+            ).json()["tool_result"]["data"]["confirmation"]["id"]
+
+            # Barge-in interruption: "Wait! 12,000, not 10,000!"
+            await client.post(
+                f"/api/v1/agent/sessions/{ses1}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "BARGE_IN_CORRECTION",
+                    "speaker": "representative",
+                    "text": "Wait! 12,000, not 10,000!",
+                },
+            )
+            r_upd = await client.post(
+                f"/api/v1/agent/sessions/{ses1}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {"cash_received": 12000, "return_amount": 0, "return_type": "none"},
+                },
+            )
+            assert r_upd.json()["tool_result"]["data"]["action"] == "updated"
+            assert r_upd.json()["tool_result"]["data"]["invalidated_confirmations"] == 1
+            assert r_upd.json()["tool_result"]["data"]["transaction"]["transaction_version"] == 2
+
+            # Stale v1 confirmation MUST be blocked on commit_txn -> 409
+            r_stale = await client.post(
+                f"/api/v1/agent/sessions/{ses1}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "commit_txn",
+                    "arguments": {"confirmation_id": conf_v1},
+                },
+            )
+            assert r_stale.status_code == 409
+
+            # --- Part B: Policy Violation -> escalate_hitl ---
+            ses2 = (await client.post("/api/v1/agent/sessions", headers=rep_h, json={})).json()["id"]
+            await client.post(
+                f"/api/v1/agent/sessions/{ses2}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {"retailer_id": "KV-RET-003", "cash_received": 500, "return_amount": 0, "return_type": "none"},
+                },
+            )
+            r_pol = await client.post(
+                f"/api/v1/agent/sessions/{ses2}/events",
+                headers=rep_h,
+                json={"event_type": "TOOL_CALL", "tool_name": "check_policy", "arguments": {}},
+            )
+            assert r_pol.json()["tool_result"]["data"]["decision"] == "REQUIRES_APPROVAL"
+
+            r_esc = await client.post(
+                f"/api/v1/agent/sessions/{ses2}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "escalate_hitl",
+                    "arguments": {"reason": "Lakshmi Traders over Odoo credit limit"},
+                },
+            )
+            assert r_esc.status_code == 200
+            assert r_esc.json()["session"]["session_status"] == "AWAITING_MANAGER_APPROVAL"
+            assert r_esc.json()["tool_result"]["data"]["assigned_manager_id"] == mgr.id
+
+
+# ---------------------------------------------------------------------------
+# 3. Governance Security: Allowlist, RBAC, Session Hijack, Expiration & Timeout
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_gateway_security_blocks_unauthorized_tools_hijack_expiry_and_timeout(tmp_path: Path) -> None:
+    db_file = tmp_path / "f07_sec.db"
+    _seed_user(db_file, email="rep1@dist.in", role=UserRole.FIELD_REPRESENTATIVE, retailers=["KV-RET-001"])
+    _seed_user(db_file, email="rep2@dist.in", role=UserRole.FIELD_REPRESENTATIVE, retailers=["KV-RET-001"])
+    _seed_user(db_file, email="mgr@dist.in", role=UserRole.SALES_MANAGER)
+    _seed_user(db_file, email="aud@dist.in", role=UserRole.AUDITOR)
+
+    adapter, _ = _make_adapter()
+    cfg = Settings(
+        _env_file=None,
+        data_backend="sqlite",
+        sqlite_db_path=str(db_file),
+        jwt_secret_key="f07-sec-secret-key-at-least-32-bytes-long",
+        agent_session_ttl_minutes=60,
+        agent_tool_timeout_seconds=1,
+    )
+    app = create_app(settings=cfg, erp_override=adapter)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            rep1_h = await _login(client, "rep1@dist.in")
+            rep2_h = await _login(client, "rep2@dist.in")
+            mgr_h = await _login(client, "mgr@dist.in")
+            aud_h = await _login(client, "aud@dist.in")
+
+            # Manager & Auditor CANNOT start rep voice sessions -> 403
+            assert (await client.post("/api/v1/agent/sessions", headers=mgr_h, json={})).status_code == 403
+            assert (await client.post("/api/v1/agent/sessions", headers=aud_h, json={})).status_code == 403
+
+            ses_id = (await client.post("/api/v1/agent/sessions", headers=rep1_h, json={})).json()["id"]
+
+            # 1. Unregistered tool name blocked -> 403 TOOL_NOT_ALLOWED + audit event
+            r_bad_tool = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep1_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "override_credit_limit",
+                    "arguments": {"retailer_id": "KV-RET-003", "credit_limit": 999999},
+                },
+            )
+            assert r_bad_tool.status_code == 403
+            assert r_bad_tool.json()["error"]["code"] == "TOOL_NOT_ALLOWED"
+            blocked_audits = await client.get("/api/v1/audit/events?event_type=AGENT_TOOL_BLOCKED", headers=aud_h)
+            assert blocked_audits.json()["count"] == 1
+
+            # 2. Unassigned retailer blocked -> 403
+            r_unassigned = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep1_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "get_retailer_ledger",
+                    "arguments": {"retailer_id": "KV-RET-003"},
+                },
+            )
+            assert r_unassigned.status_code == 403
+
+            # 3. Cross-user session hijack blocked -> 403
+            assert (
+                await client.post(
+                    f"/api/v1/agent/sessions/{ses_id}/events",
+                    headers=rep2_h,
+                    json={"event_type": "STATE_TRANSITION", "target_state": "LISTENING"},
+                )
+            ).status_code == 403
+            assert (await client.post(f"/api/v1/agent/sessions/{ses_id}/close", headers=rep2_h)).status_code == 403
+
+            # 4. Manager CAN list distributor sessions
+            assert (await client.get("/api/v1/agent/sessions", headers=mgr_h)).json()["count"] == 1
+
+            # 5. Tool timeout -> 504 TOOL_TIMEOUT
+            orig_ledger = adapter.get_retailer_ledger
+
+            def _slow_ledger(rid: str, **kw):
+                time.sleep(1.6)
+                return orig_ledger(rid, **kw)
+
+            adapter.get_retailer_ledger = _slow_ledger
+            r_timeout = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep1_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "get_retailer_ledger",
+                    "arguments": {"retailer_id": "KV-RET-001"},
+                },
+            )
+            assert r_timeout.status_code == 504
+            assert r_timeout.json()["error"]["code"] == "TOOL_TIMEOUT"
+            adapter.get_retailer_ledger = orig_ledger
+
+            # 6. Expired session -> 409
+            stored = app.state.persistence.operational.get_session(ses_id)
+            stored.context_metadata["last_activity_at"] = (
+                datetime.now(timezone.utc) - timedelta(minutes=90)
+            ).isoformat()
+            app.state.persistence.operational.update_session(stored)
+
+            r_exp = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep1_h,
+                json={"event_type": "STATE_TRANSITION", "target_state": "LISTENING"},
+            )
+            assert r_exp.status_code == 409

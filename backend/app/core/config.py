@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     rate_limit_requests_per_minute: int = 120
     auth_rate_limit_per_minute: int = 20
     confirmation_ttl_minutes: int = 15
+    agent_session_ttl_minutes: int = 60
+    agent_tool_timeout_seconds: int = 20
 
     @field_validator("log_level")
     @classmethod

@@ -117,3 +117,25 @@ class PolicyViolationError(KhaataVoiceError):
 
     def __init__(self, message: str):
         super().__init__(message, code="POLICY_VIOLATION", status_code=409)
+
+
+class ToolNotAllowedError(KhaataVoiceError):
+    """Raised when the AI agent attempts to call an unregistered or unauthorized tool."""
+
+    def __init__(self, tool_name: str):
+        super().__init__(
+            f"Tool '{tool_name}' is not registered or permitted by the Governance Agent Gateway",
+            code="TOOL_NOT_ALLOWED",
+            status_code=403,
+        )
+
+
+class ToolTimeoutError(KhaataVoiceError):
+    """Raised when an enterprise tool call exceeds its configured execution timeout."""
+
+    def __init__(self, tool_name: str, timeout_seconds: int):
+        super().__init__(
+            f"Tool '{tool_name}' timed out after {timeout_seconds}s",
+            code="TOOL_TIMEOUT",
+            status_code=504,
+        )
