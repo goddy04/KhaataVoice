@@ -1,0 +1,243 @@
+import type {
+  ApprovalListResponse,
+  ERPLedgerSnapshot,
+  ERPRetailerSummary,
+  HITLException,
+  LoginResponse,
+  NotificationItem,
+  NotificationListResponse,
+  RetailerListResponse,
+  ReturnType,
+  SystemStatusResponse,
+  TransactionCommitResponse,
+  TransactionConfirmResponse,
+  TransactionDetailResponse,
+  TransactionListResponse,
+  TransactionRecord,
+  TransactionUpdateResponse,
+  TransactionValidationResponse,
+  UserPublicProfile,
+} from "../types/api";
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") || "";
+const TOKEN_KEY = "khaatavoice_access_token";
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+
+  constructor(message: string, status: number, code = "API_ERROR") {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage restriction errors in sandboxed contexts
+  }
+}
+
+type UnauthorizedHandler = () => void;
+let onUnauthorized: UnauthorizedHandler | null = null;
+
+export function registerUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  onUnauthorized = handler;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestInit & { skipAuth?: boolean } = {}
+): Promise<T> {
+  const { skipAuth = false, headers: rawHeaders, ...rest } = options;
+  const headers = new Headers(rawHeaders);
+  if (!headers.has("Content-Type") && rest.body) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (!skipAuth) {
+    const token = getStoredToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { ...rest, headers });
+  } catch {
+    throw new ApiError(
+      "Unable to reach KhaataVoice backend. Ensure FastAPI is running on port 8000.",
+      0,
+      "NETWORK_ERROR"
+    );
+  }
+
+  let payload: unknown = null;
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+  }
+
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    let code = "HTTP_ERROR";
+    if (payload && typeof payload === "object") {
+      const obj = payload as Record<string, unknown>;
+      if (obj.error && typeof obj.error === "object") {
+        const err = obj.error as Record<string, unknown>;
+        if (typeof err.message === "string") message = err.message;
+        if (typeof err.code === "string") code = err.code;
+      } else if (typeof obj.detail === "string") {
+        message = obj.detail;
+      } else if (Array.isArray(obj.detail) && obj.detail.length > 0) {
+        const first = obj.detail[0] as Record<string, unknown>;
+        if (typeof first.msg === "string") message = first.msg;
+      }
+    }
+    if (response.status === 401 && !skipAuth && onUnauthorized) {
+      onUnauthorized();
+    }
+    throw new ApiError(message, response.status, code);
+  }
+
+  return payload as T;
+}
+
+export const api = {
+  system: {
+    status: () => apiRequest<SystemStatusResponse>("/api/v1/system/status", { skipAuth: true }),
+  },
+  auth: {
+    login: (email: string, password: string) =>
+      apiRequest<LoginResponse>("/api/v1/auth/login", {
+        method: "POST",
+        skipAuth: true,
+        body: JSON.stringify({ email, password }),
+      }),
+    me: () => apiRequest<UserPublicProfile>("/api/v1/auth/me"),
+    logout: () => apiRequest<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),
+  },
+  retailers: {
+    list: (search?: string) => {
+      const qs = search && search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
+      return apiRequest<RetailerListResponse>(`/api/v1/retailers${qs}`);
+    },
+    get: (retailerId: string) =>
+      apiRequest<ERPRetailerSummary>(`/api/v1/retailers/${encodeURIComponent(retailerId)}`),
+    ledger: (retailerId: string) =>
+      apiRequest<ERPLedgerSnapshot>(`/api/v1/retailers/${encodeURIComponent(retailerId)}/ledger`),
+  },
+  transactions: {
+    list: (params?: { status?: string; retailer_id?: string; limit?: number }) => {
+      const sp = new URLSearchParams();
+      if (params?.status) sp.set("status", params.status);
+      if (params?.retailer_id) sp.set("retailer_id", params.retailer_id);
+      if (params?.limit) sp.set("limit", String(params.limit));
+      const qs = sp.toString() ? `?${sp.toString()}` : "";
+      return apiRequest<TransactionListResponse>(`/api/v1/transactions${qs}`);
+    },
+    get: (transactionId: string) =>
+      apiRequest<TransactionDetailResponse>(`/api/v1/transactions/${encodeURIComponent(transactionId)}`),
+    createDraft: (body: {
+      retailer_id: string;
+      cash_received: string;
+      return_amount: string;
+      return_type: ReturnType;
+      notes?: string;
+    }) =>
+      apiRequest<TransactionRecord>("/api/v1/transactions/draft", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    update: (
+      transactionId: string,
+      body: {
+        cash_received?: string;
+        return_amount?: string;
+        return_type?: ReturnType;
+        notes?: string;
+      }
+    ) =>
+      apiRequest<TransactionUpdateResponse>(`/api/v1/transactions/${encodeURIComponent(transactionId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    validate: (transactionId: string) =>
+      apiRequest<TransactionValidationResponse>(
+        `/api/v1/transactions/${encodeURIComponent(transactionId)}/validate`,
+        { method: "POST" }
+      ),
+    confirm: (transactionId: string, body: { confirmation_text: string; expected_version: number }) =>
+      apiRequest<TransactionConfirmResponse>(
+        `/api/v1/transactions/${encodeURIComponent(transactionId)}/confirm`,
+        { method: "POST", body: JSON.stringify(body) }
+      ),
+    commit: (transactionId: string, body: { confirmation_id: string; idempotency_key?: string }) =>
+      apiRequest<TransactionCommitResponse>(
+        `/api/v1/transactions/${encodeURIComponent(transactionId)}/commit`,
+        { method: "POST", body: JSON.stringify(body) }
+      ),
+  },
+  approvals: {
+    list: (approval_status?: string) => {
+      const qs = approval_status ? `?approval_status=${encodeURIComponent(approval_status)}` : "";
+      return apiRequest<ApprovalListResponse>(`/api/v1/approvals${qs}`);
+    },
+    escalate: (body: { transaction_id: string; policy_violation?: string; reason?: string }) =>
+      apiRequest<HITLException>("/api/v1/approvals/escalate", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+  },
+  notifications: {
+    list: () => apiRequest<NotificationListResponse>("/api/v1/notifications"),
+    markRead: (notificationId: string) =>
+      apiRequest<NotificationItem>(`/api/v1/notifications/${encodeURIComponent(notificationId)}/read`, {
+        method: "POST",
+      }),
+  },
+};
+
+export function formatINR(amount: string | number | null | undefined): string {
+  const num = Number(amount ?? 0);
+  if (Number.isNaN(num)) return "₹0.00";
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
+}
+
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
