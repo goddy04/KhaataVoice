@@ -29,6 +29,7 @@ def system_status(request: Request) -> dict[str, Any]:
     settings = request.app.state.settings
     persistence = getattr(request.app.state, "persistence", None)
     startup_error = getattr(request.app.state, "persistence_startup_error", None)
+    erp = getattr(request.app.state, "erp", None)
 
     persistence_health = (
         persistence.health_check()
@@ -41,13 +42,25 @@ def system_status(request: Request) -> dict[str, Any]:
         }
     )
 
+    erp_health = (
+        erp.health_check()
+        if erp is not None
+        else {
+            "status": "unconfigured",
+            "provider": "ODOO",
+            "integration_mode": "UNCONFIGURED",
+        }
+    )
+
     op_ok = persistence_health.get("operational", {}).get("status") == "healthy"
     an_ok = persistence_health.get("analytics", {}).get("status") == "healthy"
-    overall = "healthy" if (op_ok and an_ok and not startup_error) else "degraded"
+    erp_ok = erp_health.get("status") in ("healthy", "unconfigured")
+    overall = "healthy" if (op_ok and an_ok and erp_ok and not startup_error) else "degraded"
 
     return {
         "status": overall,
         "config": settings.public_summary(),
         "persistence": persistence_health,
+        "erp": erp_health,
         "startup_error": startup_error,
     }

@@ -82,3 +82,17 @@ class RateLimitExceededError(KhaataVoiceError):
             status_code=429,
         )
         self.retry_after_seconds = retry_after_seconds
+
+
+class ERPIntegrationError(KhaataVoiceError):
+    """Raised when the live ERP/ledger backend fails or rejects an operation."""
+
+    def __init__(self, message: str):
+        super().__init__(message, code="ERP_INTEGRATION_ERROR", status_code=502)
+
+
+class ERPNotConfiguredError(KhaataVoiceError):
+    """Raised when ERP integration credentials/URL are not configured."""
+
+    def __init__(self, message: str = "ERP integration is not configured"):
+        super().__init__(message, code="ERP_NOT_CONFIGURED", status_code=503)

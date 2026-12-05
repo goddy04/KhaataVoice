@@ -13,10 +13,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.v1.auth import router as auth_router
+from app.api.v1.retailers import router as retailers_router
 from app.api.v1.system import router as system_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import KhaataVoiceError
 from app.core.logging import configure_logging
+from app.erp.factory import create_erp_adapter
+from app.erp.interfaces import ERPIntegrationAdapter
 from app.persistence.factory import create_persistence_bundle
 from app.persistence.interfaces import PersistenceBundle
 from app.security.rate_limit import RateLimitMiddleware
@@ -27,6 +30,7 @@ logger = logging.getLogger(__name__)
 def create_app(
     settings: Settings | None = None,
     persistence_override: PersistenceBundle | None = None,
+    erp_override: ERPIntegrationAdapter | None = None,
 ) -> FastAPI:
     """Create and configure the KhaataVoice FastAPI application."""
     cfg = settings or get_settings()
@@ -36,6 +40,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.settings = cfg
         app.state.persistence_startup_error = None
+        app.state.erp = erp_override if erp_override is not None else create_erp_adapter(cfg)
         bundle = persistence_override
         try:
             if bundle is None:
@@ -140,6 +145,7 @@ def create_app(
 
     app.include_router(system_router)
     app.include_router(auth_router)
+    app.include_router(retailers_router)
     return app
 
 

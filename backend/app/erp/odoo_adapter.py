@@ -1,0 +1,803 @@
+"""Production Odoo 19.0 XML-RPC ERPIntegrationAdapter.
+
+Connects to the live deployed Odoo ERP server (`ODOO_URL`, `ODOO_DB`, `ODOO_USERNAME`,
+`ODOO_PASSWORD` from environment / Secret Manager — zero hardcoded credentials).
+
+Verified Odoo 19.0 schema conventions:
+- Retailers: `res.partner` with `customer_rank > 0` or `ref` like `KV-RET-%`
+- Live ledger: `credit` (receivable), `credit_limit`, `use_partner_credit_limit`, `trust`, `active`
+- Payments: `account.payment` (`payment_type='inbound'`, `partner_type='customer'`, `memo=<idem_tag>`)
+- Returns: `account.move` (`move_type='out_refund'`, `ref=<idem_tag>`, `Sales` journal, income account)
+"""
+
+from __future__ import annotations
+
+import http.client
+import logging
+import threading
+import xmlrpc.client
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any
+
+from app.core.exceptions import EntityNotFoundError, ERPIntegrationError
+from app.erp.interfaces import ERPIntegrationAdapter
+from app.erp.schemas import (
+    ERPLedgerSnapshot,
+    ERPPostingResult,
+    ERPRetailerSummary,
+    ERPSeedPolicy,
+    ERPTransactionRecord,
+    ERPTransactionStatus,
+)
+from app.models.enums import AccountStatus, ReturnType
+
+logger = logging.getLogger(__name__)
+
+
+def _to_decimal(value: Any) -> Decimal:
+    if value is None or value is False:
+        return Decimal("0.00")
+    return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _clean_opt_str(value: Any) -> str | None:
+    if value is None or value is False:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+class _TimeoutTransport(xmlrpc.client.Transport):
+    """XML-RPC HTTP transport with explicit socket timeout."""
+
+    def __init__(self, timeout: int = 15) -> None:
+        super().__init__()
+        self._timeout = timeout
+
+    def make_connection(self, host):
+        return http.client.HTTPConnection(host, timeout=self._timeout)
+
+
+class _TimeoutSafeTransport(xmlrpc.client.SafeTransport):
+    """XML-RPC HTTPS transport with explicit socket timeout."""
+
+    def __init__(self, timeout: int = 15) -> None:
+        super().__init__()
+        self._timeout = timeout
+
+    def make_connection(self, host):
+        return http.client.HTTPSConnection(host, timeout=self._timeout)
+
+
+class OdooERPAdapter(ERPIntegrationAdapter):
+    """Live Odoo 19.0 ERP integration adapter over XML-RPC."""
+
+    PARTNER_FIELDS = [
+        "id",
+        "name",
+        "ref",
+        "email",
+        "phone",
+        "credit",
+        "debit",
+        "credit_limit",
+        "use_partner_credit_limit",
+        "active",
+        "customer_rank",
+        "trust",
+        "currency_id",
+    ]
+
+    def __init__(
+        self,
+        *,
+        url: str,
+        db: str,
+        username: str,
+        password: str,
+        timeout_seconds: int = 15,
+        common_proxy: Any | None = None,
+        object_proxy: Any | None = None,
+    ) -> None:
+        self._url = url.rstrip("/")
+        self._db = db
+        self._username = username
+        self._password = password
+        self._timeout = timeout_seconds
+        self._lock = threading.RLock()
+        self._uid: int | None = None
+
+        transport = (
+            _TimeoutSafeTransport(timeout_seconds)
+            if self._url.startswith("https://")
+            else _TimeoutTransport(timeout_seconds)
+        )
+        self._common = common_proxy or xmlrpc.client.ServerProxy(
+            f"{self._url}/xmlrpc/2/common",
+            transport=transport,
+            allow_none=True,
+        )
+        self._models = object_proxy or xmlrpc.client.ServerProxy(
+            f"{self._url}/xmlrpc/2/object",
+            transport=transport,
+            allow_none=True,
+        )
+
+    @property
+    def integration_mode(self) -> str:
+        return "LIVE_ODOO_ERP"
+
+    def _authenticate(self) -> int:
+        with self._lock:
+            if self._uid is not None:
+                return self._uid
+            try:
+                uid = self._common.authenticate(self._db, self._username, self._password, {})
+            except Exception as exc:
+                logger.error("Odoo XML-RPC authentication error: %s", exc)
+                raise ERPIntegrationError(f"Odoo authentication failed: {exc}") from exc
+            if not uid:
+                raise ERPIntegrationError("Odoo authentication rejected configured credentials")
+            self._uid = int(uid)
+            return self._uid
+
+    def _execute(
+        self,
+        model: str,
+        method: str,
+        args: list[Any],
+        kwargs: dict[str, Any] | None = None,
+    ) -> Any:
+        uid = self._authenticate()
+        try:
+            return self._models.execute_kw(
+                self._db,
+                uid,
+                self._password,
+                model,
+                method,
+                args,
+                kwargs or {},
+            )
+        except Exception as exc:
+            logger.error(
+                "Odoo execute_kw failed",
+                extra={"context": {"model": model, "method": method, "error": str(exc)}},
+            )
+            raise ERPIntegrationError(f"Odoo operation {model}.{method} failed: {exc}") from exc
+
+    @staticmethod
+    def _derive_account_status(partner: dict[str, Any]) -> AccountStatus:
+        if not partner.get("active", True):
+            return AccountStatus.INACTIVE
+        trust = str(partner.get("trust") or "normal").lower()
+        if trust == "bad":
+            return AccountStatus.RESTRICTED
+        credit = _to_decimal(partner.get("credit"))
+        limit = _to_decimal(partner.get("credit_limit"))
+        use_limit = bool(partner.get("use_partner_credit_limit", False))
+        if use_limit and limit > Decimal("0") and credit > limit:
+            return AccountStatus.CREDIT_HOLD
+        return AccountStatus.ACTIVE
+
+    @classmethod
+    def _parse_currency(cls, raw_currency: Any) -> str:
+        if isinstance(raw_currency, (list, tuple)) and len(raw_currency) >= 2:
+            return str(raw_currency[1]).upper()
+        return "INR"
+
+    def _partner_to_summary(self, partner: dict[str, Any]) -> ERPRetailerSummary:
+        partner_id = int(partner["id"])
+        code = _clean_opt_str(partner.get("ref")) or f"odoo_{partner_id}"
+        outstanding = max(Decimal("0.00"), _to_decimal(partner.get("credit")))
+        credit_limit = max(Decimal("0.00"), _to_decimal(partner.get("credit_limit")))
+        available = max(Decimal("0.00"), credit_limit - outstanding)
+        overage = max(Decimal("0.00"), outstanding - credit_limit) if credit_limit > Decimal("0") else Decimal("0.00")
+
+        return ERPRetailerSummary(
+            id=code,
+            external_erp_id=str(partner_id),
+            odoo_partner_id=partner_id,
+            name=str(partner["name"]),
+            email=_clean_opt_str(partner.get("email")),
+            phone=_clean_opt_str(partner.get("phone")),
+            outstanding_balance=outstanding,
+            credit_limit=credit_limit,
+            available_credit=available,
+            credit_overage=overage,
+            account_status=self._derive_account_status(partner),
+            currency=self._parse_currency(partner.get("currency_id")),
+            integration_mode=self.integration_mode,
+        )
+
+    def _resolve_partner_raw(self, retailer_identifier: str) -> dict[str, Any]:
+        ident = retailer_identifier.strip()
+        if not ident:
+            raise EntityNotFoundError("Retailer", retailer_identifier)
+
+        # 1. Exact ref code (e.g., KV-RET-001)
+        rows = self._execute(
+            "res.partner",
+            "search_read",
+            [[["ref", "=", ident]]],
+            {"fields": self.PARTNER_FIELDS, "limit": 1},
+        )
+        if rows:
+            return rows[0]
+
+        # 2. Numeric Odoo partner ID (or 'odoo_<id>')
+        numeric_str = ident[5:] if ident.startswith("odoo_") else ident
+        if numeric_str.isdigit():
+            rows = self._execute(
+                "res.partner",
+                "search_read",
+                [[["id", "=", int(numeric_str)]]],
+                {"fields": self.PARTNER_FIELDS, "limit": 1},
+            )
+            if rows:
+                return rows[0]
+
+        # 3. Case-insensitive name match among customers
+        rows = self._execute(
+            "res.partner",
+            "search_read",
+            [[["name", "ilike", ident], ["customer_rank", ">", 0]]],
+            {"fields": self.PARTNER_FIELDS, "limit": 1},
+        )
+        if rows:
+            return rows[0]
+
+        raise EntityNotFoundError("Retailer", retailer_identifier)
+
+    # ------------------------------------------------------------- Health Check
+    def health_check(self) -> dict[str, Any]:
+        try:
+            ver = self._common.version()
+            uid = self._authenticate()
+            return {
+                "status": "healthy",
+                "provider": "ODOO",
+                "integration_mode": self.integration_mode,
+                "server_version": ver.get("server_version") if isinstance(ver, dict) else str(ver),
+                "database": self._db,
+                "authenticated_uid": uid,
+            }
+        except Exception as exc:
+            logger.warning("Odoo ERP health check failed: %s", exc)
+            return {
+                "status": "degraded",
+                "provider": "ODOO",
+                "integration_mode": self.integration_mode,
+                "database": self._db,
+                "error": str(exc),
+            }
+
+    # --------------------------------------------------------- Retailer Lookup
+    def list_retailers(
+        self,
+        *,
+        search: str | None = None,
+        limit: int = 100,
+    ) -> list[ERPRetailerSummary]:
+        domain: list[Any] = ["|", ["customer_rank", ">", 0], ["ref", "=like", "KV-RET-%"]]
+        if search and search.strip():
+            term = search.strip()
+            domain = ["&", "|", ["customer_rank", ">", 0], ["ref", "=like", "KV-RET-%"], "|", ["name", "ilike", term], ["ref", "ilike", term]]
+
+        rows = self._execute(
+            "res.partner",
+            "search_read",
+            [domain],
+            {"fields": self.PARTNER_FIELDS, "limit": limit, "order": "ref asc, name asc"},
+        )
+        return [self._partner_to_summary(row) for row in rows]
+
+    def get_retailer(self, retailer_identifier: str) -> ERPRetailerSummary:
+        raw = self._resolve_partner_raw(retailer_identifier)
+        return self._partner_to_summary(raw)
+
+    # --------------------------------------------------------- Ledger & History
+    def _fetch_partner_moves(
+        self,
+        odoo_partner_id: int,
+        retailer_code: str,
+        *,
+        limit: int = 25,
+    ) -> list[ERPTransactionRecord]:
+        moves = self._execute(
+            "account.move",
+            "search_read",
+            [
+                [
+                    ["partner_id", "=", odoo_partner_id],
+                    ["move_type", "in", ["out_invoice", "out_refund"]],
+                    ["state", "=", "posted"],
+                ]
+            ],
+            {
+                "fields": [
+                    "id",
+                    "name",
+                    "move_type",
+                    "amount_total",
+                    "amount_residual",
+                    "currency_id",
+                    "state",
+                    "invoice_date",
+                    "date",
+                    "ref",
+                ],
+                "limit": limit,
+                "order": "date desc, id desc",
+            },
+        )
+        records: list[ERPTransactionRecord] = []
+        for mv in moves:
+            record_type = "CREDIT_NOTE" if mv.get("move_type") == "out_refund" else "INVOICE"
+            prefix = "RET" if record_type == "CREDIT_NOTE" else "INV"
+            records.append(
+                ERPTransactionRecord(
+                    erp_transaction_id=f"{prefix}:{mv['id']}",
+                    erp_document_number=str(mv.get("name") or mv["id"]),
+                    record_type=record_type,
+                    amount=_to_decimal(mv.get("amount_total")),
+                    residual_amount=_to_decimal(mv.get("amount_residual")),
+                    currency=self._parse_currency(mv.get("currency_id")),
+                    state=str(mv.get("state") or "posted"),
+                    date=_clean_opt_str(mv.get("invoice_date")) or _clean_opt_str(mv.get("date")),
+                    reference=_clean_opt_str(mv.get("ref")),
+                    partner_id=retailer_code,
+                )
+            )
+        return records
+
+    def _fetch_partner_payments(
+        self,
+        odoo_partner_id: int,
+        retailer_code: str,
+        *,
+        limit: int = 25,
+    ) -> list[ERPTransactionRecord]:
+        payments = self._execute(
+            "account.payment",
+            "search_read",
+            [
+                [
+                    ["partner_id", "=", odoo_partner_id],
+                    ["payment_type", "=", "inbound"],
+                    ["state", "not in", ["draft", "canceled", "cancel"]],
+                ]
+            ],
+            {
+                "fields": [
+                    "id",
+                    "name",
+                    "amount",
+                    "currency_id",
+                    "state",
+                    "date",
+                    "memo",
+                ],
+                "limit": limit,
+                "order": "date desc, id desc",
+            },
+        )
+        return [
+            ERPTransactionRecord(
+                erp_transaction_id=f"PAY:{pay['id']}",
+                erp_document_number=str(pay.get("name") or pay["id"]),
+                record_type="PAYMENT",
+                amount=_to_decimal(pay.get("amount")),
+                residual_amount=Decimal("0.00"),
+                currency=self._parse_currency(pay.get("currency_id")),
+                state=str(pay.get("state") or "posted"),
+                date=_clean_opt_str(pay.get("date")),
+                reference=_clean_opt_str(pay.get("memo")),
+                partner_id=retailer_code,
+            )
+            for pay in payments
+        ]
+
+    def get_retailer_transactions(
+        self,
+        retailer_identifier: str,
+        *,
+        limit: int = 25,
+    ) -> list[ERPTransactionRecord]:
+        raw = self._resolve_partner_raw(retailer_identifier)
+        summary = self._partner_to_summary(raw)
+        moves = self._fetch_partner_moves(summary.odoo_partner_id, summary.id, limit=limit)
+        payments = self._fetch_partner_payments(summary.odoo_partner_id, summary.id, limit=limit)
+        combined = moves + payments
+        combined.sort(key=lambda r: (r.date or "", r.erp_transaction_id), reverse=True)
+        return combined[:limit]
+
+    def get_retailer_ledger(
+        self,
+        retailer_identifier: str,
+        *,
+        history_limit: int = 10,
+    ) -> ERPLedgerSnapshot:
+        raw = self._resolve_partner_raw(retailer_identifier)
+        summary = self._partner_to_summary(raw)
+        moves = self._fetch_partner_moves(summary.odoo_partner_id, summary.id, limit=history_limit)
+        payments = self._fetch_partner_payments(summary.odoo_partner_id, summary.id, limit=history_limit)
+
+        invoices = [m for m in moves if m.record_type == "INVOICE"]
+        returns = [m for m in moves if m.record_type == "CREDIT_NOTE"]
+        combined = sorted(
+            moves + payments,
+            key=lambda r: (r.date or "", r.erp_transaction_id),
+            reverse=True,
+        )[:history_limit]
+
+        utilization = (
+            round(float((summary.outstanding_balance / summary.credit_limit) * Decimal("100")), 2)
+            if summary.credit_limit > Decimal("0")
+            else 0.0
+        )
+
+        seed_policy = ERPSeedPolicy(
+            use_partner_credit_limit=bool(raw.get("use_partner_credit_limit", False)),
+            credit_limit=summary.credit_limit,
+            trust_level=str(raw.get("trust") or "normal"),
+            source="ODOO_LIVE",
+        )
+
+        return ERPLedgerSnapshot(
+            retailer=summary,
+            outstanding_balance=summary.outstanding_balance,
+            credit_limit=summary.credit_limit,
+            available_credit=summary.available_credit,
+            credit_overage=summary.credit_overage,
+            credit_utilization_pct=utilization,
+            account_status=summary.account_status,
+            currency=summary.currency,
+            seed_policy=seed_policy,
+            recent_invoices=invoices,
+            recent_payments=payments,
+            recent_returns=returns,
+            recent_transactions=combined,
+            integration_mode=self.integration_mode,
+        )
+
+    # ----------------------------------------------------- Journal Resolution
+    def _resolve_payment_journal_and_method(self) -> tuple[int, int | None]:
+        """Prefer a `cash` journal if available, falling back to `bank` journal."""
+        journals = self._execute(
+            "account.journal",
+            "search_read",
+            [[["type", "in", ["cash", "bank"]]]],
+            {"fields": ["id", "name", "type"], "limit": 10},
+        )
+        if not journals:
+            raise ERPIntegrationError("No cash or bank journal configured in Odoo")
+        journals.sort(key=lambda j: 0 if j.get("type") == "cash" else 1)
+        journal_id = int(journals[0]["id"])
+
+        methods = self._execute(
+            "account.payment.method.line",
+            "search_read",
+            [[["journal_id", "=", journal_id], ["payment_type", "=", "inbound"]]],
+            {"fields": ["id", "name"], "limit": 1},
+        )
+        method_line_id = int(methods[0]["id"]) if methods else None
+        return journal_id, method_line_id
+
+    def _resolve_sale_journal_and_income_account(self) -> tuple[int, int]:
+        journals = self._execute(
+            "account.journal",
+            "search_read",
+            [[["type", "=", "sale"]]],
+            {"fields": ["id", "name"], "limit": 1},
+        )
+        if not journals:
+            raise ERPIntegrationError("No sales journal configured in Odoo")
+        journal_id = int(journals[0]["id"])
+
+        accounts = self._execute(
+            "account.account",
+            "search_read",
+            [[["account_type", "=", "income"]]],
+            {"fields": ["id", "code", "name"], "limit": 1, "order": "code asc"},
+        )
+        if not accounts:
+            raise ERPIntegrationError("No income account configured in Odoo for credit notes")
+        return journal_id, int(accounts[0]["id"])
+
+    # ------------------------------------------------- Idempotent Posting APIs
+    def post_payment(
+        self,
+        *,
+        retailer_identifier: str,
+        amount: Decimal,
+        idempotency_key: str,
+        currency: str = "INR",
+        notes: str | None = None,
+    ) -> ERPPostingResult:
+        if amount <= Decimal("0"):
+            raise ERPIntegrationError("Payment amount must be greater than zero")
+
+        raw_partner = self._resolve_partner_raw(retailer_identifier)
+        partner_id = int(raw_partner["id"])
+        idem_tag = f"KV:{idempotency_key}"
+
+        # Idempotency check in Odoo before creating a new payment
+        existing = self._execute(
+            "account.payment",
+            "search_read",
+            [[["memo", "=", idem_tag], ["state", "not in", ["canceled", "cancel"]]]],
+            {"fields": ["id", "name", "state", "amount"], "limit": 1},
+        )
+        if existing:
+            rec = existing[0]
+            updated = self.get_retailer(str(partner_id))
+            return ERPPostingResult(
+                success=True,
+                erp_transaction_id=f"PAY:{rec['id']}",
+                erp_document_number=str(rec.get("name") or rec["id"]),
+                payment_erp_id=f"PAY:{rec['id']}",
+                payment_document_number=str(rec.get("name") or rec["id"]),
+                idempotency_key=idempotency_key,
+                duplicate_prevented=True,
+                status=str(rec.get("state") or "posted"),
+                integration_mode=self.integration_mode,
+                updated_outstanding_balance=updated.outstanding_balance,
+                message="Existing Odoo payment returned via idempotency guard",
+            )
+
+        journal_id, method_line_id = self._resolve_payment_journal_and_method()
+        vals: dict[str, Any] = {
+            "partner_id": partner_id,
+            "partner_type": "customer",
+            "payment_type": "inbound",
+            "amount": float(amount),
+            "journal_id": journal_id,
+            "memo": idem_tag,
+        }
+        if method_line_id is not None:
+            vals["payment_method_line_id"] = method_line_id
+
+        payment_id = int(self._execute("account.payment", "create", [vals]))
+        self._execute("account.payment", "action_post", [[payment_id]])
+
+        posted = self._execute(
+            "account.payment",
+            "read",
+            [[payment_id]],
+            {"fields": ["id", "name", "state", "amount"]},
+        )[0]
+        updated = self.get_retailer(str(partner_id))
+
+        return ERPPostingResult(
+            success=True,
+            erp_transaction_id=f"PAY:{payment_id}",
+            erp_document_number=str(posted.get("name") or payment_id),
+            payment_erp_id=f"PAY:{payment_id}",
+            payment_document_number=str(posted.get("name") or payment_id),
+            idempotency_key=idempotency_key,
+            duplicate_prevented=False,
+            status=str(posted.get("state") or "posted"),
+            integration_mode=self.integration_mode,
+            updated_outstanding_balance=updated.outstanding_balance,
+            message=notes or "Cash payment posted to live Odoo ERP",
+        )
+
+    def post_return(
+        self,
+        *,
+        retailer_identifier: str,
+        amount: Decimal,
+        return_type: ReturnType,
+        idempotency_key: str,
+        currency: str = "INR",
+        notes: str | None = None,
+    ) -> ERPPostingResult:
+        if amount <= Decimal("0"):
+            raise ERPIntegrationError("Return amount must be greater than zero")
+
+        raw_partner = self._resolve_partner_raw(retailer_identifier)
+        partner_id = int(raw_partner["id"])
+        idem_tag = f"KV:{idempotency_key}"
+
+        # Idempotency check in Odoo before creating a new credit note
+        existing = self._execute(
+            "account.move",
+            "search_read",
+            [
+                [
+                    ["ref", "=", idem_tag],
+                    ["move_type", "=", "out_refund"],
+                    ["state", "not in", ["cancel"]],
+                ]
+            ],
+            {"fields": ["id", "name", "state", "amount_total"], "limit": 1},
+        )
+        if existing:
+            rec = existing[0]
+            updated = self.get_retailer(str(partner_id))
+            return ERPPostingResult(
+                success=True,
+                erp_transaction_id=f"RET:{rec['id']}",
+                erp_document_number=str(rec.get("name") or rec["id"]),
+                return_erp_id=f"RET:{rec['id']}",
+                return_document_number=str(rec.get("name") or rec["id"]),
+                idempotency_key=idempotency_key,
+                duplicate_prevented=True,
+                status=str(rec.get("state") or "posted"),
+                integration_mode=self.integration_mode,
+                updated_outstanding_balance=updated.outstanding_balance,
+                message="Existing Odoo credit note returned via idempotency guard",
+            )
+
+        journal_id, income_account_id = self._resolve_sale_journal_and_income_account()
+        label = (
+            "Damaged Goods Return"
+            if return_type == ReturnType.DAMAGED_GOODS
+            else "Product Return"
+        )
+        line_name = f"KhaataVoice {label}" + (f" — {notes}" if notes else "")
+        move_vals: dict[str, Any] = {
+            "move_type": "out_refund",
+            "partner_id": partner_id,
+            "journal_id": journal_id,
+            "ref": idem_tag,
+            "invoice_line_ids": [
+                (
+                    0,
+                    0,
+                    {
+                        "name": line_name,
+                        "account_id": income_account_id,
+                        "quantity": 1.0,
+                        "price_unit": float(amount),
+                        "tax_ids": [(6, 0, [])],
+                    },
+                )
+            ],
+        }
+        move_id = int(self._execute("account.move", "create", [move_vals]))
+        self._execute("account.move", "action_post", [[move_id]])
+
+        posted = self._execute(
+            "account.move",
+            "read",
+            [[move_id]],
+            {"fields": ["id", "name", "state", "amount_total"]},
+        )[0]
+        updated = self.get_retailer(str(partner_id))
+
+        return ERPPostingResult(
+            success=True,
+            erp_transaction_id=f"RET:{move_id}",
+            erp_document_number=str(posted.get("name") or move_id),
+            return_erp_id=f"RET:{move_id}",
+            return_document_number=str(posted.get("name") or move_id),
+            idempotency_key=idempotency_key,
+            duplicate_prevented=False,
+            status=str(posted.get("state") or "posted"),
+            integration_mode=self.integration_mode,
+            updated_outstanding_balance=updated.outstanding_balance,
+            message=f"{label} credit note posted to live Odoo ERP",
+        )
+
+    def post_combined_transaction(
+        self,
+        *,
+        retailer_identifier: str,
+        cash_amount: Decimal,
+        return_amount: Decimal,
+        return_type: ReturnType,
+        idempotency_key: str,
+        currency: str = "INR",
+        notes: str | None = None,
+    ) -> ERPPostingResult:
+        pay_res: ERPPostingResult | None = None
+        ret_res: ERPPostingResult | None = None
+
+        if cash_amount > Decimal("0"):
+            pay_res = self.post_payment(
+                retailer_identifier=retailer_identifier,
+                amount=cash_amount,
+                idempotency_key=f"{idempotency_key}:PAY",
+                currency=currency,
+                notes=notes,
+            )
+
+        if return_amount > Decimal("0"):
+            ret_res = self.post_return(
+                retailer_identifier=retailer_identifier,
+                amount=return_amount,
+                return_type=return_type,
+                idempotency_key=f"{idempotency_key}:RET",
+                currency=currency,
+                notes=notes,
+            )
+
+        if pay_res and ret_res:
+            return ERPPostingResult(
+                success=True,
+                erp_transaction_id=f"COMB:{pay_res.erp_transaction_id}+{ret_res.erp_transaction_id}",
+                erp_document_number=f"{pay_res.erp_document_number} + {ret_res.erp_document_number}",
+                payment_erp_id=pay_res.erp_transaction_id,
+                payment_document_number=pay_res.erp_document_number,
+                return_erp_id=ret_res.erp_transaction_id,
+                return_document_number=ret_res.erp_document_number,
+                idempotency_key=idempotency_key,
+                duplicate_prevented=pay_res.duplicate_prevented and ret_res.duplicate_prevented,
+                status="posted",
+                integration_mode=self.integration_mode,
+                updated_outstanding_balance=ret_res.updated_outstanding_balance,
+                message="Combined cash payment and return credit note posted to live Odoo ERP",
+            )
+        if pay_res:
+            return pay_res
+        if ret_res:
+            return ret_res
+        raise ERPIntegrationError("Combined transaction requires cash_amount > 0 or return_amount > 0")
+
+    def get_transaction_status(self, erp_transaction_id: str) -> ERPTransactionStatus:
+        ref = erp_transaction_id.strip()
+        if ref.startswith("COMB:"):
+            parts = ref[5:].split("+")
+            statuses = [self.get_transaction_status(p) for p in parts if p]
+            total = sum((s.amount for s in statuses), Decimal("0.00"))
+            docs = " + ".join(s.erp_document_number for s in statuses)
+            state = "posted" if all(s.state in ("posted", "in_process", "paid") for s in statuses) else statuses[0].state
+            return ERPTransactionStatus(
+                erp_transaction_id=ref,
+                erp_document_number=docs,
+                record_type="COMBINED",
+                state=state,
+                amount=total,
+                currency=statuses[0].currency if statuses else "INR",
+                reference=None,
+                integration_mode=self.integration_mode,
+            )
+
+        if ref.startswith("PAY:"):
+            pay_id = int(ref.split(":", 1)[1])
+            rows = self._execute(
+                "account.payment",
+                "read",
+                [[pay_id]],
+                {"fields": ["id", "name", "state", "amount", "currency_id", "memo"]},
+            )
+            if not rows:
+                raise EntityNotFoundError("ERPPayment", ref)
+            r = rows[0]
+            return ERPTransactionStatus(
+                erp_transaction_id=ref,
+                erp_document_number=str(r.get("name") or pay_id),
+                record_type="PAYMENT",
+                state=str(r.get("state") or "unknown"),
+                amount=_to_decimal(r.get("amount")),
+                currency=self._parse_currency(r.get("currency_id")),
+                reference=_clean_opt_str(r.get("memo")),
+                integration_mode=self.integration_mode,
+            )
+
+        if ref.startswith(("RET:", "INV:")):
+            prefix, raw_id = ref.split(":", 1)
+            move_id = int(raw_id)
+            rows = self._execute(
+                "account.move",
+                "read",
+                [[move_id]],
+                {"fields": ["id", "name", "state", "amount_total", "currency_id", "ref"]},
+            )
+            if not rows:
+                raise EntityNotFoundError("ERPMove", ref)
+            r = rows[0]
+            return ERPTransactionStatus(
+                erp_transaction_id=ref,
+                erp_document_number=str(r.get("name") or move_id),
+                record_type="CREDIT_NOTE" if prefix == "RET" else "INVOICE",
+                state=str(r.get("state") or "unknown"),
+                amount=_to_decimal(r.get("amount_total")),
+                currency=self._parse_currency(r.get("currency_id")),
+                reference=_clean_opt_str(r.get("ref")),
+                integration_mode=self.integration_mode,
+            )
+
+        raise EntityNotFoundError("ERPTransaction", erp_transaction_id)

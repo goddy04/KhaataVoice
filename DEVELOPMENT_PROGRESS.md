@@ -16,11 +16,11 @@
 
 | Metric | Value |
 |---|---|
-| **Active Feature** | `F03` — Live Odoo ERP Integration Adapter & Retailer Ledger APIs |
+| **Active Feature** | `F03` — Live Odoo ERP Integration Adapter & Retailer Ledger APIs (Awaiting Approval) |
 | **Total Features Planned** | 14 |
 | **Completed – Approved** | 2 |
-| **Implemented – Awaiting Approval** | 0 |
-| **In Progress** | 1 |
+| **Implemented – Awaiting Approval** | 1 |
+| **In Progress** | 0 |
 | **Pending** | 11 |
 | **Architecture Decisions** | Finalized (Vertex AI ADC, Live Odoo ERP, Live GCP Firestore & BigQuery) |
 | **Roadmap Status** | Approved |
@@ -33,7 +33,7 @@
 |---|---|---|---|---|---|---|---|---|
 | 1 | `F01` | Project Foundation, Configuration & GCP Firestore/BigQuery Persistence Layer | Phase 1 | None | [`docs/features/F01-project-foundation-and-database.md`](docs/features/F01-project-foundation-and-database.md) | `Completed – Approved` | 14/14 Passed + Live GCP Verified | Approved |
 | 2 | `F02` | Authentication, RBAC & Security Middleware | Phase 1, Phase 2 | `F01` | [`docs/features/F02-auth-rbac-security.md`](docs/features/F02-auth-rbac-security.md) | `Completed – Approved` | 21/21 Passed (7 F02 + 14 F01) | Approved |
-| 3 | `F03` | Live Odoo ERP Integration Adapter & Retailer Ledger APIs *(Evaluator Priority 1)* | Phase 3 | `F01`, `F02` | [`docs/features/F03-odoo-erp-integration.md`](docs/features/F03-odoo-erp-integration.md) | `In Progress` | Not Started | Pending |
+| 3 | `F03` | Live Odoo ERP Integration Adapter & Retailer Ledger APIs *(Evaluator Priority 1)* | Phase 3 | `F01`, `F02` | [`docs/features/F03-odoo-erp-integration.md`](docs/features/F03-odoo-erp-integration.md) | `Implemented – Awaiting Approval` | 25/25 Passed + Live Odoo 19 Verified | Awaiting Approval |
 | 4 | `F04` | Core Transaction Lifecycle, Dynamic Policy Engine & Confirmation Enforcement | Phase 2 | `F01`, `F02`, `F03` | [`docs/features/F04-transaction-policy-confirmation.md`](docs/features/F04-transaction-policy-confirmation.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 5 | `F05` | Immutable BigQuery Audit Pipeline & Admin Management APIs | Phase 2, Phase 7 | `F01`, `F02`, `F04` | [`docs/features/F05-audit-and-admin-apis.md`](docs/features/F05-audit-and-admin-apis.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
 | 6 | `F06` | Human-in-the-Loop (HITL) Exception Routing & Manager Approval Workflow | Phase 7 | `F02`, `F04`, `F05` | [`docs/features/F06-hitl-exception-workflow.md`](docs/features/F06-hitl-exception-workflow.md) *(to be created before implementation)* | `Pending` | Not Started | Pending |
@@ -70,3 +70,4 @@
 | 2026-12-05 | `F01` Approved | User tested and explicitly approved `F01`. Marked `Completed – Approved`. Starting `F02` (Authentication, RBAC & Security Middleware). |
 | 2026-12-05 | `F02` Implemented | Implemented Argon2id passwords, short-lived JWT auth (`login`, `logout`, `me`) with persistent Firestore/SQLite token revocation, 5-role server-side RBAC matrix + scoping guards, sliding-window rate limiter, security headers, and `bootstrap_user.py`. Verified 21/21 pytest tests. Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |
 | 2026-12-05 | `F02` Approved | User tested and explicitly approved `F02`. Marked `Completed – Approved` and pushed to `godwin/features`. Starting `F03` (Live Odoo ERP Integration Adapter & Retailer Ledger APIs). |
+| 2026-12-05 | `F03` Implemented | Implemented live Odoo 19.0 XML-RPC `OdooERPAdapter`, idempotent payment/return/combined posting, RBAC-scoped `/api/v1/retailers/*` endpoints, live ERP health in `/api/v1/system/status`, and `verify_odoo.py`. Verified 25/25 pytest tests and live Odoo 19 connectivity (`ERP` db, 5 retailers, Lakshmi Traders `CREDIT_HOLD`). Committed locally on `godwin/features` (not pushed). Status: `Implemented – Awaiting Approval`. |
