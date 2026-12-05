@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.v1.admin import router as admin_router
+from app.api.v1.approvals import approvals_router, notifications_router
 from app.api.v1.audit import router as audit_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.retailers import router as retailers_router
@@ -155,6 +156,8 @@ def create_app(
     app.include_router(transactions_router)
     app.include_router(audit_router)
     app.include_router(admin_router)
+    app.include_router(approvals_router)
+    app.include_router(notifications_router)
     return app
 
 

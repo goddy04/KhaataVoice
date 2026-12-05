@@ -22,6 +22,7 @@ from app.core.exceptions import (
 from app.models.entities import (
     AgentSession,
     HITLException,
+    Notification,
     PolicyRule,
     Retailer,
     Transaction,
@@ -48,6 +49,7 @@ class FirestoreOperationalRepository(OperationalRepository):
         "policy_rules": "policy_rules",
         "hitl_exceptions": "hitl_exceptions",
         "revoked_tokens": "revoked_tokens",
+        "notifications": "notifications",
     }
 
     def __init__(
@@ -399,3 +401,38 @@ class FirestoreOperationalRepository(OperationalRepository):
     def is_token_revoked(self, jti: str) -> bool:
         doc = self._client.collection(self.COLLECTIONS["revoked_tokens"]).document(jti).get()
         return bool(doc.exists)
+
+    # ---------------------------------------------------------- Notifications
+    def create_notification(self, notification: Notification) -> Notification:
+        self._client.collection(self.COLLECTIONS["notifications"]).document(notification.id).set(
+            self._serialize(notification)
+        )
+        return notification
+
+    def get_notification(self, notification_id: str) -> Notification | None:
+        doc = self._client.collection(self.COLLECTIONS["notifications"]).document(notification_id).get()
+        return Notification.model_validate(doc.to_dict()) if doc.exists else None
+
+    def list_notifications(
+        self,
+        *,
+        user_id: str,
+        unread_only: bool = False,
+        limit: int = 50,
+    ) -> list[Notification]:
+        ref = self._client.collection(self.COLLECTIONS["notifications"]).where("user_id", "==", user_id)
+        if unread_only:
+            ref = ref.where("read", "==", False)
+        items = [Notification.model_validate(doc.to_dict()) for doc in ref.limit(limit).stream()]
+        items.sort(key=lambda n: n.created_at, reverse=True)
+        return items
+
+    def mark_notification_read(self, notification_id: str) -> Notification:
+        ref = self._client.collection(self.COLLECTIONS["notifications"]).document(notification_id)
+        doc = ref.get()
+        if not doc.exists:
+            raise EntityNotFoundError("Notification", notification_id)
+        notification = Notification.model_validate(doc.to_dict())
+        notification.read = True
+        ref.set(self._serialize(notification))
+        return notification

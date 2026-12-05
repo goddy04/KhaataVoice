@@ -23,6 +23,7 @@ from app.models.entities import (
     AgentSession,
     AuditEvent,
     HITLException,
+    Notification,
     PolicyRule,
     Retailer,
     Transaction,
@@ -130,6 +131,15 @@ CREATE TABLE IF NOT EXISTS revoked_tokens (
     expires_at TEXT NOT NULL,
     revoked_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    is_read INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
 """
 
 
@@ -589,6 +599,65 @@ class SQLiteOperationalRepository(OperationalRepository):
                 "SELECT 1 FROM revoked_tokens WHERE jti = ?", (jti,)
             ).fetchone()
         return row is not None
+
+    # ---------------------------------------------------------- Notifications
+    def create_notification(self, notification: Notification) -> Notification:
+        with self._mgr.lock:
+            self._mgr.conn.execute(
+                """
+                INSERT INTO notifications (id, user_id, is_read, created_at, payload)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    notification.id,
+                    notification.user_id,
+                    int(notification.read),
+                    notification.created_at.isoformat(),
+                    notification.model_dump_json(),
+                ),
+            )
+            self._mgr.conn.commit()
+        return notification
+
+    def get_notification(self, notification_id: str) -> Notification | None:
+        with self._mgr.lock:
+            row = self._mgr.conn.execute(
+                "SELECT payload FROM notifications WHERE id = ?", (notification_id,)
+            ).fetchone()
+        return Notification.model_validate_json(row["payload"]) if row else None
+
+    def list_notifications(
+        self,
+        *,
+        user_id: str,
+        unread_only: bool = False,
+        limit: int = 50,
+    ) -> list[Notification]:
+        clauses = ["user_id = ?"]
+        params: list[Any] = [user_id]
+        if unread_only:
+            clauses.append("is_read = 0")
+        params.append(limit)
+        sql = (
+            f"SELECT payload FROM notifications WHERE {' AND '.join(clauses)} "
+            f"ORDER BY created_at DESC LIMIT ?"
+        )
+        with self._mgr.lock:
+            rows = self._mgr.conn.execute(sql, params).fetchall()
+        return [Notification.model_validate_json(r["payload"]) for r in rows]
+
+    def mark_notification_read(self, notification_id: str) -> Notification:
+        existing = self.get_notification(notification_id)
+        if existing is None:
+            raise EntityNotFoundError("Notification", notification_id)
+        existing.read = True
+        with self._mgr.lock:
+            self._mgr.conn.execute(
+                "UPDATE notifications SET is_read = 1, payload = ? WHERE id = ?",
+                (existing.model_dump_json(), existing.id),
+            )
+            self._mgr.conn.commit()
+        return existing
 
 
 class SQLiteAnalyticsRepository(AnalyticsRepository):

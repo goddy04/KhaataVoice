@@ -232,3 +232,18 @@ class TransactionUsageCost(KhaataBaseModel):
     pricing_source: str = Field(..., min_length=1, max_length=255)
     measurement_type: MeasurementType = MeasurementType.MIXED
     created_at: datetime = Field(default_factory=utc_now)
+
+
+# ---------------------------------------------------------------------------
+# 10. In-App Notifications (HITL Escalation & Approval Outcomes — F06)
+# ---------------------------------------------------------------------------
+class Notification(KhaataBaseModel):
+    id: str = Field(default_factory=lambda: new_id("ntf"))
+    user_id: str = Field(..., min_length=1)
+    notification_type: str = Field(..., min_length=1, max_length=64)
+    title: str = Field(..., min_length=1, max_length=200)
+    message: str = Field(..., min_length=1, max_length=1000)
+    transaction_id: str | None = None
+    exception_id: str | None = None
+    read: bool = False
+    created_at: datetime = Field(default_factory=utc_now)

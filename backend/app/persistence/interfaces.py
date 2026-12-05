@@ -9,6 +9,7 @@ from app.models.entities import (
     AgentSession,
     AuditEvent,
     HITLException,
+    Notification,
     PolicyRule,
     Retailer,
     Transaction,
@@ -151,6 +152,25 @@ class OperationalRepository(ABC):
 
     @abstractmethod
     def is_token_revoked(self, jti: str) -> bool: ...
+
+    # --- In-App Notifications (F06 HITL Updates) ---
+    @abstractmethod
+    def create_notification(self, notification: Notification) -> Notification: ...
+
+    @abstractmethod
+    def get_notification(self, notification_id: str) -> Notification | None: ...
+
+    @abstractmethod
+    def list_notifications(
+        self,
+        *,
+        user_id: str,
+        unread_only: bool = False,
+        limit: int = 50,
+    ) -> list[Notification]: ...
+
+    @abstractmethod
+    def mark_notification_read(self, notification_id: str) -> Notification: ...
 
 
 class AnalyticsRepository(ABC):
