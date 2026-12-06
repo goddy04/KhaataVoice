@@ -1067,17 +1067,26 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             "sale.order",
             "read",
             [[order_id]],
-            {"fields": ["id", "name", "state", "amount_total"]},
+            {"fields": ["id", "name", "state", "amount_total", "picking_ids"]},
         )[0]
         if str(confirmed.get("state") or "") not in {"sale", "done"}:
             raise ERPIntegrationError(
                 f"Odoo sales order SO:{order_id} did not confirm (state={confirmed.get('state')})"
             )
+        order_doc = str(confirmed.get("name") or order_id)
+        if notes:
+            self._sync_sales_order_notes(
+                order_id=order_id,
+                order_doc=order_doc,
+                picking_ids=list(confirmed.get("picking_ids") or []),
+                notes=notes,
+                prefix="KhaataVoice Order Note",
+            )
         updated = self.get_retailer(str(partner_id))
         return ERPPostingResult(
             success=True,
             erp_transaction_id=f"SO:{order_id}",
-            erp_document_number=str(confirmed.get("name") or order_id),
+            erp_document_number=order_doc,
             idempotency_key=idempotency_key,
             duplicate_prevented=False,
             status=str(confirmed.get("state") or "sale"),
@@ -1085,6 +1094,29 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             updated_outstanding_balance=updated.outstanding_balance,
             message=notes or "Sales order confirmed in live Odoo ERP",
         )
+
+    def _sync_sales_order_notes(
+        self,
+        *,
+        order_id: int,
+        order_doc: str,
+        picking_ids: list[Any],
+        notes: str,
+        prefix: str = "KhaataVoice Order Note",
+    ) -> None:
+        """Best-effort sync of optional order notes to Sales Order chatter and linked Delivery Transfers."""
+        clean = " ".join(notes.split()).strip()
+        if not clean:
+            return
+        self._post_chatter_note("sale.order", order_id, f"{prefix}: {clean}")
+        int_pickings = [int(pid) for pid in picking_ids if isinstance(pid, int) or str(pid).isdigit()]
+        if int_pickings:
+            try:
+                self._execute("stock.picking", "write", [int_pickings, {"note": clean}])
+            except Exception as exc:
+                logger.debug("Non-fatal stock.picking note write skipped for %s: %s", int_pickings, exc)
+            for pid in int_pickings:
+                self._post_chatter_note("stock.picking", pid, f"{prefix} ({order_doc}): {clean}")
 
     def _amend_sales_order_in_place(
         self,
@@ -1130,13 +1162,25 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             write_vals["note"] = notes
         self._execute("sale.order", "write", [[order_id], write_vals])
         self._execute("sale.order", "action_confirm", [[order_id]])
-        updated = self._execute("sale.order", "read", [[order_id]], {"fields": ["id", "name", "state"]})[0]
+        updated = self._execute(
+            "sale.order", "read", [[order_id]], {"fields": ["id", "name", "state", "picking_ids"]}
+        )[0]
         if str(updated.get("state") or "") not in {"sale", "done"}:
             raise ERPIntegrationError(
                 f"Odoo sales order SO:{order_id} did not re-confirm (state={updated.get('state')})"
             )
-        self._post_chatter_note("sale.order", order_id, audit_note)
-        return str(updated.get("name") or f"SO:{order_id}")
+        order_doc = str(updated.get("name") or f"SO:{order_id}")
+        if notes:
+            self._sync_sales_order_notes(
+                order_id=order_id,
+                order_doc=order_doc,
+                picking_ids=list(updated.get("picking_ids") or []),
+                notes=notes,
+                prefix="KhaataVoice Manager-Amended Order Note",
+            )
+        elif audit_note:
+            self._post_chatter_note("sale.order", order_id, audit_note)
+        return order_doc
 
     # ------------------------------------ Manager-Approved Committed Amendment
     @staticmethod

@@ -225,6 +225,7 @@ class TransactionService:
         resolved_type = infer_transaction_type(
             cash_received, return_amount, return_type, transaction_type, order_items=resolved_items
         )
+        clean_notes = (notes or "").strip() or None
         kwargs: dict[str, Any] = {
             "retailer_id": retailer.id,
             "representative_id": user.id,
@@ -237,7 +238,7 @@ class TransactionService:
             "currency": currency,
             "transaction_status": TransactionStatus.DRAFT,
             "transaction_version": 1,
-            "notes": notes,
+            "notes": clean_notes,
         }
         if idempotency_key:
             kwargs["idempotency_key"] = idempotency_key
@@ -300,6 +301,7 @@ class TransactionService:
 
         new_type = infer_transaction_type(new_cash, new_ret, new_ret_type, order_items=new_items)
 
+        clean_notes = (notes.strip() or None) if notes is not None else txn.notes
         # Validate full invariants via model construction before mutating persisted record
         validated_copy = txn.model_copy(
             update={
@@ -309,7 +311,7 @@ class TransactionService:
                 "order_items": new_items,
                 "order_total": new_order_total,
                 "transaction_type": new_type,
-                "notes": notes if notes is not None else txn.notes,
+                "notes": clean_notes,
                 "transaction_version": txn.transaction_version + 1,
                 "transaction_status": TransactionStatus.DRAFT,
                 "confirmation_id": None,

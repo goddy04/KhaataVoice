@@ -239,14 +239,14 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
                     },
                     "notes": {
                         "type": "STRING",
-                        "description": "The reason or note explicitly given by the representative for this transaction (stored in KhaataVoice and Odoo ERP Memo). If the representative has not given a reason yet, ask them briefly before calling this tool instead of inventing a generic reason.",
+                        "description": "Optional note or reason explicitly spoken by the representative (synced to KhaataVoice and Odoo Memo/Order/Delivery Note). NEVER invent a note yourself — if the rep has not spoken one yet, ask them whether they want to add a note before calling this tool, and omit this field if they say none/skip.",
                     },
                     "start_new_transaction": {
                         "type": "BOOLEAN",
                         "description": "Set true ONLY when logging a completely separate new collection after an earlier one was already committed. NEVER set true to correct a committed transaction — use request_committed_amendment instead.",
                     },
                 },
-                "required": ["retailer_id", "cash_received", "return_amount", "return_type", "notes"],
+                "required": ["retailer_id", "cash_received", "return_amount", "return_type"],
             },
         },
         {

@@ -126,10 +126,13 @@ class _FakeOdooObject:
             },
         ]
         self.sale_orders: list[dict[str, Any]] = []
+        self.pickings: list[dict[str, Any]] = []
+        self.chatter_notes: list[tuple[str, int, str]] = []
         self.create_calls: list[tuple[str, dict[str, Any]]] = []
         self.next_pay_id = 100
         self.next_move_id = 200
         self.next_so_id = 300
+        self.next_pick_id = 400
 
     def execute_kw(
         self,
@@ -399,6 +402,13 @@ class _FakeOdooObject:
                 for o in self.sale_orders:
                     if o["id"] == so_id:
                         o["state"] = "sale"
+                        if not o.get("picking_ids"):
+                            pid = self.next_pick_id
+                            self.next_pick_id += 1
+                            self.pickings.append(
+                                {"id": pid, "name": f"WH/OUT/{pid:05d}", "origin": o["name"], "note": False}
+                            )
+                            o["picking_ids"] = [pid]
                 raise xmlrpc.client.Fault(1, "TypeError: cannot marshal None unless allow_none is enabled")
             if method == "action_cancel":
                 so_id = args[0][0]
@@ -429,6 +439,20 @@ class _FakeOdooObject:
             if method == "read":
                 ids = args[0]
                 return [o for o in self.sale_orders if o["id"] in ids]
+            if method == "message_post":
+                self.chatter_notes.append((model, args[0][0], str(kwargs.get("body") or "")))
+                return 1
+
+        if model == "stock.picking":
+            if method == "write":
+                ids, vals = args[0], args[1]
+                for pk in self.pickings:
+                    if pk["id"] in ids:
+                        pk.update(vals)
+                return True
+            if method == "message_post":
+                self.chatter_notes.append((model, args[0][0], str(kwargs.get("body") or "")))
+                return 1
 
         return []
 
@@ -622,6 +646,11 @@ def test_odoo_adapter_product_catalog_and_idempotent_sales_order() -> None:
     assert so.status == "sale"
     assert fake_obj.sale_orders[0]["amount_total"] == 1680.0
     assert fake_obj.sale_orders[0]["client_order_ref"] == "Weekly stock replenishment | KV:idem_so_001"
+    # Verify optional note also synced to the auto-generated Odoo Delivery Transfer & chatter
+    assert len(fake_obj.pickings) == 1
+    assert fake_obj.pickings[0]["note"] == "Weekly stock replenishment"
+    assert any(m == "sale.order" and "Weekly stock replenishment" in body for m, _, body in fake_obj.chatter_notes)
+    assert any(m == "stock.picking" and "Weekly stock replenishment" in body for m, _, body in fake_obj.chatter_notes)
 
     # Replay same idempotency_key -> duplicate prevented
     so_dup = adapter.post_sales_order(
