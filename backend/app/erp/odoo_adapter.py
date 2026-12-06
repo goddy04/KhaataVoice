@@ -141,6 +141,12 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             self._uid = int(uid)
             return self._uid
 
+    # Odoo 19.0 XML-RPC uses OdooMarshaller(allow_none=False); void model actions commit
+    # cleanly on the server and return Python None, triggering a marshaling Fault.
+    _VOID_XMLRPC_METHODS = frozenset(
+        {"action_draft", "action_cancel", "action_post", "button_draft", "button_cancel"}
+    )
+
     def _execute(
         self,
         model: str,
@@ -159,6 +165,18 @@ class OdooERPAdapter(ERPIntegrationAdapter):
                 args,
                 kwargs or {},
             )
+        except xmlrpc.client.Fault as exc:
+            if method in self._VOID_XMLRPC_METHODS and "cannot marshal None" in str(exc):
+                logger.info(
+                    "Odoo XML-RPC void action returned None (operation executed on server)",
+                    extra={"context": {"model": model, "method": method}},
+                )
+                return None
+            logger.error(
+                "Odoo execute_kw failed",
+                extra={"context": {"model": model, "method": method, "error": str(exc)}},
+            )
+            raise ERPIntegrationError(f"Odoo operation {model}.{method} failed: {exc}") from exc
         except Exception as exc:
             logger.error(
                 "Odoo execute_kw failed",
@@ -824,12 +842,22 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         state = str(rows[0].get("state") or "")
         if state != "draft":
             self._execute("account.payment", "action_draft", [[payment_id]])
+            check = self._execute("account.payment", "read", [[payment_id]], {"fields": ["state"]})
+            if not check or str(check[0].get("state") or "") != "draft":
+                raise ERPIntegrationError(f"Odoo payment PAY:{payment_id} did not transition to draft")
         if new_amount <= Decimal("0"):
             self._execute("account.payment", "action_cancel", [[payment_id]])
+            check = self._execute("account.payment", "read", [[payment_id]], {"fields": ["state"]})
+            if not check or str(check[0].get("state") or "") not in {"cancel", "canceled"}:
+                raise ERPIntegrationError(f"Odoo payment PAY:{payment_id} did not transition to canceled")
             return None
         self._execute("account.payment", "write", [[payment_id], {"amount": float(new_amount)}])
         self._execute("account.payment", "action_post", [[payment_id]])
-        updated = self._execute("account.payment", "read", [[payment_id]], {"fields": ["id", "name"]})[0]
+        updated = self._execute("account.payment", "read", [[payment_id]], {"fields": ["id", "name", "state"]})[0]
+        if str(updated.get("state") or "") not in {"posted", "in_process", "paid"}:
+            raise ERPIntegrationError(
+                f"Odoo payment PAY:{payment_id} did not repost (state={updated.get('state')})"
+            )
         return str(updated.get("name") or f"PAY:{payment_id}")
 
     def _amend_return_in_place(
@@ -848,8 +876,14 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         state = str(rows[0].get("state") or "")
         if state != "draft":
             self._execute("account.move", "button_draft", [[move_id]])
+            check = self._execute("account.move", "read", [[move_id]], {"fields": ["state"]})
+            if not check or str(check[0].get("state") or "") != "draft":
+                raise ERPIntegrationError(f"Odoo credit note RET:{move_id} did not transition to draft")
         if new_amount <= Decimal("0"):
             self._execute("account.move", "button_cancel", [[move_id]])
+            check = self._execute("account.move", "read", [[move_id]], {"fields": ["state"]})
+            if not check or str(check[0].get("state") or "") not in {"cancel", "canceled"}:
+                raise ERPIntegrationError(f"Odoo credit note RET:{move_id} did not transition to cancel")
             return None
 
         line_ids = list(rows[0].get("invoice_line_ids") or [])
@@ -893,7 +927,11 @@ class OdooERPAdapter(ERPIntegrationAdapter):
                 ],
             )
         self._execute("account.move", "action_post", [[move_id]])
-        updated = self._execute("account.move", "read", [[move_id]], {"fields": ["id", "name"]})[0]
+        updated = self._execute("account.move", "read", [[move_id]], {"fields": ["id", "name", "state"]})[0]
+        if str(updated.get("state") or "") != "posted":
+            raise ERPIntegrationError(
+                f"Odoo credit note RET:{move_id} did not repost (state={updated.get('state')})"
+            )
         return str(updated.get("name") or f"RET:{move_id}")
 
     def amend_committed_transaction(

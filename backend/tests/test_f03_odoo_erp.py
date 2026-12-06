@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
+import xmlrpc.client
 
 import httpx
 import pytest
@@ -197,7 +198,8 @@ class _FakeOdooObject:
                                     partner["credit"] += delta
                         p["_applied_credit_delta"] = 0.0
                         p["state"] = "draft"
-                return True
+                # Simulate Odoo 19.0 XML-RPC marshaling Fault when void action returns None
+                raise xmlrpc.client.Fault(1, "TypeError: cannot marshal None unless allow_none is enabled")
             if method == "action_cancel":
                 pay_id = args[0][0]
                 for p in self.payments:
@@ -276,7 +278,7 @@ class _FakeOdooObject:
                                     partner["credit"] += delta
                         m["_applied_credit_delta"] = 0.0
                         m["state"] = "draft"
-                return True
+                raise xmlrpc.client.Fault(1, "TypeError: cannot marshal None unless allow_none is enabled")
             if method == "button_cancel":
                 move_id = args[0][0]
                 for m in self.moves:
