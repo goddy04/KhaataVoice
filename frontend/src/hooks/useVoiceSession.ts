@@ -18,6 +18,7 @@ import type {
 export interface TranscriptEntry {
   id: string;
   speaker: "representative" | "agent" | "system";
+  source?: "mic" | "text";
   text: string;
   final: boolean;
   interrupted?: boolean;
@@ -104,10 +105,13 @@ export function useVoiceSession(options: UseVoiceSessionOptions = {}) {
   }, []);
 
   const handleTranscriptFrame = useCallback(
-    (speaker: "representative" | "agent", text: string, isFinal: boolean) => {
+    (speaker: "representative" | "agent", text: string, isFinal: boolean, source?: "mic" | "text") => {
       if (!text) return;
+      const resolvedSource = source || (speaker === "representative" ? "mic" : undefined);
       setTranscript((prev) => {
-        const idx = [...prev].reverse().findIndex((t) => t.speaker === speaker && !t.final);
+        const idx = [...prev]
+          .reverse()
+          .findIndex((t) => t.speaker === speaker && t.source === resolvedSource && !t.final);
         if (idx !== -1) {
           const realIdx = prev.length - 1 - idx;
           const updated = [...prev];
@@ -123,6 +127,7 @@ export function useVoiceSession(options: UseVoiceSessionOptions = {}) {
           {
             id: `tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             speaker,
+            source: resolvedSource,
             text,
             final: isFinal,
             timestamp: new Date().toISOString(),
@@ -325,7 +330,8 @@ export function useVoiceSession(options: UseVoiceSessionOptions = {}) {
             appendSystemNote("Barge-in detected — agent audio flushed immediately.");
           } else if (kind === "transcript") {
             const speaker = frame.speaker === "representative" ? "representative" : "agent";
-            handleTranscriptFrame(speaker, String(frame.text || ""), Boolean(frame.final));
+            const source = frame.source === "text" ? "text" : frame.source === "mic" ? "mic" : undefined;
+            handleTranscriptFrame(speaker, String(frame.text || ""), Boolean(frame.final), source);
           } else if (kind === "tool_call") {
             handleToolCallFrame(frame);
           } else if (kind === "state_change") {

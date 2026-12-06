@@ -294,7 +294,7 @@ class GeminiLiveBridge:
                 except Exception:
                     pass
                 await self._emit(
-                    {"type": "transcript", "speaker": "representative", "text": text, "final": True}
+                    {"type": "transcript", "speaker": "representative", "source": "text", "text": text, "final": True}
                 )
                 await live_session.send_client_content(
                     turns=types.Content(role="user", parts=[types.Part(text=text)]),
@@ -477,6 +477,7 @@ class GeminiLiveBridge:
                         {
                             "type": "transcript",
                             "speaker": "representative",
+                            "source": "mic",
                             "text": in_tr.text,
                             "final": False,
                         }
@@ -522,7 +523,13 @@ class GeminiLiveBridge:
                     in_final = self._flush_transcript("representative", self._pending_input_transcript)
                     if in_final:
                         await self._emit(
-                            {"type": "transcript", "speaker": "representative", "text": in_final, "final": True}
+                            {
+                                "type": "transcript",
+                                "speaker": "representative",
+                                "source": "mic",
+                                "text": in_final,
+                                "final": True,
+                            }
                         )
                     out_final = self._flush_transcript("agent", self._pending_output_transcript)
                     if out_final:

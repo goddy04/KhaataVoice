@@ -56,6 +56,7 @@ export const VoiceAssistantPage: React.FC<{ sessionOptions?: UseVoiceSessionOpti
   const { hasPermission } = useAuth();
   const voice = useVoiceSession(sessionOptions);
   const [textInput, setTextInput] = useState("");
+  const [showMicTranscript, setShowMicTranscript] = useState(false);
   const [benchmark, setBenchmark] = useState<VoiceBenchmarkReport | null>(null);
   const [showBenchmark, setShowBenchmark] = useState(false);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
@@ -321,18 +322,38 @@ export const VoiceAssistantPage: React.FC<{ sessionOptions?: UseVoiceSessionOpti
           <section className="card stack-sm">
             <div className="row-between">
               <h3 className="card-title">Live Conversation Transcript</h3>
-              <span style={{ fontSize: "0.78rem", color: "var(--color-text-muted)" }}>
-                Hinglish · Tanglish · English
-              </span>
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: "0.78rem",
+                  color: "var(--color-text-muted)",
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={showMicTranscript}
+                  onChange={(e) => setShowMicTranscript(e.target.checked)}
+                />
+                Show raw mic ASR
+              </label>
             </div>
 
             <div className="transcript-box" aria-live="polite" aria-label="Conversation transcript">
-              {voice.transcript.length === 0 ? (
-                <div style={{ color: "var(--color-text-muted)", fontSize: "0.86rem", textAlign: "center", padding: 24 }}>
-                  Live speech transcription will appear here once the session begins.
-                </div>
-              ) : (
-                voice.transcript.map((item) => (
+              {(() => {
+                const visibleTranscript = voice.transcript.filter(
+                  (item) => showMicTranscript || !(item.speaker === "representative" && item.source !== "text")
+                );
+                if (visibleTranscript.length === 0) {
+                  return (
+                    <div style={{ color: "var(--color-text-muted)", fontSize: "0.86rem", textAlign: "center", padding: 24 }}>
+                      KhaataVoice Agent responses and typed messages will appear here once the session begins.
+                    </div>
+                  );
+                }
+                return visibleTranscript.map((item) => (
                   <div key={item.id} className={`transcript-msg ${item.speaker}`}>
                     <div className="row-between" style={{ fontSize: "0.74rem", marginBottom: 3 }}>
                       <strong style={{ textTransform: "uppercase" }}>
@@ -346,8 +367,8 @@ export const VoiceAssistantPage: React.FC<{ sessionOptions?: UseVoiceSessionOpti
                     </div>
                     <div>{item.text}</div>
                   </div>
-                ))
-              )}
+                ));
+              })()}
               <div ref={transcriptEndRef} />
             </div>
 
