@@ -113,6 +113,35 @@ class FirestoreOperationalRepository(OperationalRepository):
     def _serialize(model: Any) -> dict[str, Any]:
         return model.model_dump(mode="json")
 
+    @staticmethod
+    def _safe_validate(
+        model_cls: type[Any],
+        data: dict[str, Any] | None,
+        *,
+        doc_id: str = "",
+    ) -> Any | None:
+        if not data:
+            return None
+        try:
+            return model_cls.model_validate(data)
+        except Exception as exc:
+            logger.warning(
+                "Skipping unreadable %s document '%s' (schema mismatch): %s",
+                model_cls.__name__,
+                doc_id or data.get("id", "?"),
+                exc,
+            )
+            return None
+
+    @classmethod
+    def _safe_validate_stream(cls, model_cls: type[Any], docs: Any) -> list[Any]:
+        items: list[Any] = []
+        for doc in docs:
+            parsed = cls._safe_validate(model_cls, doc.to_dict(), doc_id=getattr(doc, "id", ""))
+            if parsed is not None:
+                items.append(parsed)
+        return items
+
     # ------------------------------------------------------------------ Users
     def create_user(self, user: User) -> User:
         existing = self.get_user_by_email(user.email)
@@ -128,7 +157,7 @@ class FirestoreOperationalRepository(OperationalRepository):
 
     def get_user(self, user_id: str) -> User | None:
         doc = self._client.collection(self.COLLECTIONS["users"]).document(user_id).get()
-        return User.model_validate(doc.to_dict()) if doc.exists else None
+        return self._safe_validate(User, doc.to_dict(), doc_id=doc.id) if doc.exists else None
 
     def get_user_by_email(self, email: str) -> User | None:
         query = (
@@ -137,14 +166,14 @@ class FirestoreOperationalRepository(OperationalRepository):
             .limit(1)
         )
         for doc in query.stream():
-            return User.model_validate(doc.to_dict())
+            return self._safe_validate(User, doc.to_dict(), doc_id=doc.id)
         return None
 
     def list_users(self, distributor_id: str | None = None) -> list[User]:
         ref = self._client.collection(self.COLLECTIONS["users"])
         if distributor_id:
             ref = ref.where("assigned_distributor", "==", distributor_id)
-        return [User.model_validate(doc.to_dict()) for doc in ref.stream()]
+        return self._safe_validate_stream(User, ref.stream())
 
     def update_user(self, user: User) -> User:
         ref = self._client.collection(self.COLLECTIONS["users"]).document(user.id)
@@ -164,7 +193,7 @@ class FirestoreOperationalRepository(OperationalRepository):
 
     def get_retailer(self, retailer_id: str) -> Retailer | None:
         doc = self._client.collection(self.COLLECTIONS["retailers"]).document(retailer_id).get()
-        return Retailer.model_validate(doc.to_dict()) if doc.exists else None
+        return self._safe_validate(Retailer, doc.to_dict(), doc_id=doc.id) if doc.exists else None
 
     def get_retailer_by_external_id(self, external_erp_id: str) -> Retailer | None:
         query = (
@@ -173,14 +202,14 @@ class FirestoreOperationalRepository(OperationalRepository):
             .limit(1)
         )
         for doc in query.stream():
-            return Retailer.model_validate(doc.to_dict())
+            return self._safe_validate(Retailer, doc.to_dict(), doc_id=doc.id)
         return None
 
     def list_retailers(self, distributor_id: str | None = None) -> list[Retailer]:
         ref = self._client.collection(self.COLLECTIONS["retailers"])
         if distributor_id:
             ref = ref.where("distributor_id", "==", distributor_id)
-        return [Retailer.model_validate(doc.to_dict()) for doc in ref.stream()]
+        return self._safe_validate_stream(Retailer, ref.stream())
 
     # ----------------------------------------------------------- Transactions
     def create_transaction(self, txn: Transaction) -> Transaction:
@@ -216,7 +245,7 @@ class FirestoreOperationalRepository(OperationalRepository):
 
     def get_transaction(self, transaction_id: str) -> Transaction | None:
         doc = self._client.collection(self.COLLECTIONS["transactions"]).document(transaction_id).get()
-        return Transaction.model_validate(doc.to_dict()) if doc.exists else None
+        return self._safe_validate(Transaction, doc.to_dict(), doc_id=doc.id) if doc.exists else None
 
     def get_transaction_by_idempotency_key(self, idempotency_key: str) -> Transaction | None:
         lock_doc = (
@@ -235,7 +264,7 @@ class FirestoreOperationalRepository(OperationalRepository):
             .limit(1)
         )
         for doc in query.stream():
-            return Transaction.model_validate(doc.to_dict())
+            return self._safe_validate(Transaction, doc.to_dict(), doc_id=doc.id)
         return None
 
     def list_transactions(
@@ -254,7 +283,7 @@ class FirestoreOperationalRepository(OperationalRepository):
         if status:
             ref = ref.where("transaction_status", "==", status.value)
         ref = ref.limit(limit)
-        items = [Transaction.model_validate(doc.to_dict()) for doc in ref.stream()]
+        items = self._safe_validate_stream(Transaction, ref.stream())
         items.sort(key=lambda item: item.created_at, reverse=True)
         return items
 
@@ -275,7 +304,7 @@ class FirestoreOperationalRepository(OperationalRepository):
 
     def get_session(self, session_id: str) -> AgentSession | None:
         doc = self._client.collection(self.COLLECTIONS["agent_sessions"]).document(session_id).get()
-        return AgentSession.model_validate(doc.to_dict()) if doc.exists else None
+        return self._safe_validate(AgentSession, doc.to_dict(), doc_id=doc.id) if doc.exists else None
 
     def update_session(self, session: AgentSession) -> AgentSession:
         ref = self._client.collection(self.COLLECTIONS["agent_sessions"]).document(session.id)
@@ -288,7 +317,7 @@ class FirestoreOperationalRepository(OperationalRepository):
         ref = self._client.collection(self.COLLECTIONS["agent_sessions"])
         if user_id:
             ref = ref.where("user_id", "==", user_id)
-        items = [AgentSession.model_validate(doc.to_dict()) for doc in ref.limit(limit).stream()]
+        items = self._safe_validate_stream(AgentSession, ref.limit(limit).stream())
         items.sort(key=lambda item: item.started_at, reverse=True)
         return items
 
@@ -305,13 +334,17 @@ class FirestoreOperationalRepository(OperationalRepository):
             .document(confirmation_id)
             .get()
         )
-        return TransactionConfirmation.model_validate(doc.to_dict()) if doc.exists else None
+        return (
+            self._safe_validate(TransactionConfirmation, doc.to_dict(), doc_id=doc.id)
+            if doc.exists
+            else None
+        )
 
     def list_confirmations_for_transaction(self, transaction_id: str) -> list[TransactionConfirmation]:
         query = self._client.collection(self.COLLECTIONS["transaction_confirmations"]).where(
             "transaction_id", "==", transaction_id
         )
-        items = [TransactionConfirmation.model_validate(doc.to_dict()) for doc in query.stream()]
+        items = self._safe_validate_stream(TransactionConfirmation, query.stream())
         items.sort(key=lambda item: item.created_at, reverse=True)
         return items
 
@@ -333,13 +366,13 @@ class FirestoreOperationalRepository(OperationalRepository):
 
     def get_policy_rule(self, policy_id: str) -> PolicyRule | None:
         doc = self._client.collection(self.COLLECTIONS["policy_rules"]).document(policy_id).get()
-        return PolicyRule.model_validate(doc.to_dict()) if doc.exists else None
+        return self._safe_validate(PolicyRule, doc.to_dict(), doc_id=doc.id) if doc.exists else None
 
     def list_policy_rules(self, active_only: bool = False) -> list[PolicyRule]:
         ref = self._client.collection(self.COLLECTIONS["policy_rules"])
         if active_only:
             ref = ref.where("active_status", "==", True)
-        return [PolicyRule.model_validate(doc.to_dict()) for doc in ref.stream()]
+        return self._safe_validate_stream(PolicyRule, ref.stream())
 
     def update_policy_rule(self, rule: PolicyRule) -> PolicyRule:
         ref = self._client.collection(self.COLLECTIONS["policy_rules"]).document(rule.id)
@@ -362,7 +395,7 @@ class FirestoreOperationalRepository(OperationalRepository):
             .document(exception_id)
             .get()
         )
-        return HITLException.model_validate(doc.to_dict()) if doc.exists else None
+        return self._safe_validate(HITLException, doc.to_dict(), doc_id=doc.id) if doc.exists else None
 
     def list_hitl_exceptions(
         self,
@@ -379,7 +412,7 @@ class FirestoreOperationalRepository(OperationalRepository):
             ref = ref.where("representative_id", "==", representative_id)
         if approval_status:
             ref = ref.where("approval_status", "==", approval_status.value)
-        items = [HITLException.model_validate(doc.to_dict()) for doc in ref.limit(limit).stream()]
+        items = self._safe_validate_stream(HITLException, ref.limit(limit).stream())
         items.sort(key=lambda item: item.created_at, reverse=True)
         return items
 
@@ -413,7 +446,7 @@ class FirestoreOperationalRepository(OperationalRepository):
 
     def get_notification(self, notification_id: str) -> Notification | None:
         doc = self._client.collection(self.COLLECTIONS["notifications"]).document(notification_id).get()
-        return Notification.model_validate(doc.to_dict()) if doc.exists else None
+        return self._safe_validate(Notification, doc.to_dict(), doc_id=doc.id) if doc.exists else None
 
     def list_notifications(
         self,
@@ -425,7 +458,7 @@ class FirestoreOperationalRepository(OperationalRepository):
         ref = self._client.collection(self.COLLECTIONS["notifications"]).where("user_id", "==", user_id)
         if unread_only:
             ref = ref.where("read", "==", False)
-        items = [Notification.model_validate(doc.to_dict()) for doc in ref.limit(limit).stream()]
+        items = self._safe_validate_stream(Notification, ref.limit(limit).stream())
         items.sort(key=lambda n: n.created_at, reverse=True)
         return items
 
@@ -434,7 +467,9 @@ class FirestoreOperationalRepository(OperationalRepository):
         doc = ref.get()
         if not doc.exists:
             raise EntityNotFoundError("Notification", notification_id)
-        notification = Notification.model_validate(doc.to_dict())
+        notification = self._safe_validate(Notification, doc.to_dict(), doc_id=doc.id)
+        if notification is None:
+            raise EntityNotFoundError("Notification", notification_id)
         notification.read = True
         ref.set(self._serialize(notification))
         return notification
@@ -446,7 +481,7 @@ class FirestoreOperationalRepository(OperationalRepository):
             .document(distributor_id)
             .get()
         )
-        return CostAssumptions.model_validate(doc.to_dict()) if doc.exists else None
+        return self._safe_validate(CostAssumptions, doc.to_dict(), doc_id=doc.id) if doc.exists else None
 
     def upsert_cost_assumptions(self, assumptions: CostAssumptions) -> CostAssumptions:
         assumptions.updated_at = utc_now()

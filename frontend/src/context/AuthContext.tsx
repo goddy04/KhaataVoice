@@ -7,6 +7,7 @@ interface AuthContextValue {
   systemStatus: SystemStatusResponse | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<UserPublicProfile>;
+  quickLogin: (userId: string) => Promise<UserPublicProfile>;
   logout: () => Promise<void>;
   hasPermission: (permission: string) => boolean;
   refreshSystemStatus: () => Promise<void>;
@@ -68,6 +69,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return res.user;
   }, []);
 
+  const quickLogin = useCallback(async (userId: string) => {
+    const res = await api.auth.quickLogin(userId);
+    setStoredToken(res.access_token);
+    setUser(res.user);
+    return res.user;
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       if (getStoredToken()) {
@@ -92,11 +100,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       systemStatus,
       loading,
       login,
+      quickLogin,
       logout,
       hasPermission,
       refreshSystemStatus,
     }),
-    [user, systemStatus, loading, login, logout, hasPermission, refreshSystemStatus]
+    [user, systemStatus, loading, login, quickLogin, logout, hasPermission, refreshSystemStatus]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

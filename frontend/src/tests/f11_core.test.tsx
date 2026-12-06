@@ -80,10 +80,58 @@ function mockJsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("F11 Frontend Core Shell, Auth, Retailers & Transaction Review", () => {
-  it("handles login errors and signs into the dashboard with live GCP/Odoo badges", async () => {
+  it("defaults to Quick Login role directory and toggles cleanly to email/password auth", async () => {
+    const MGR_USER = {
+      id: "usr_mgr_1",
+      name: "Meera Sales Manager",
+      email: "mgr.test@khaatavoice.in",
+      role: "SALES_MANAGER",
+      status: "ACTIVE",
+      assigned_distributor: "dist_01",
+      assigned_retailer_ids: [],
+      permissions: ["approval:read:distributor", "approval:decide"],
+      created_at: "2026-12-05T10:00:00Z",
+    };
+    const ADMIN_USER = {
+      id: "usr_adm_1",
+      name: "Arjun Admin",
+      email: "admin.test@khaatavoice.in",
+      role: "DISTRIBUTOR_ADMIN",
+      status: "ACTIVE",
+      assigned_distributor: "dist_01",
+      assigned_retailer_ids: [],
+      permissions: ["admin:users:manage", "admin:policies:manage"],
+      created_at: "2026-12-05T10:00:00Z",
+    };
+
+    let failQuickFirst = true;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/v1/system/status")) return mockJsonResponse(SYSTEM_STATUS);
+      if (url.endsWith("/api/v1/auth/quick-login-users")) {
+        return mockJsonResponse({
+          enabled: true,
+          count: 3,
+          users: [REP_USER, MGR_USER, ADMIN_USER],
+        });
+      }
+      if (url.endsWith("/api/v1/auth/quick-login")) {
+        const body = JSON.parse(String(init?.body || "{}"));
+        if (failQuickFirst) {
+          failQuickFirst = false;
+          return mockJsonResponse(
+            { error: { code: "AUTHORIZATION_ERROR", message: "User account is suspended" } },
+            403
+          );
+        }
+        expect(body.user_id).toBe(REP_USER.id);
+        return mockJsonResponse({
+          access_token: "test-jwt-token",
+          token_type: "bearer",
+          expires_in: 1800,
+          user: REP_USER,
+        });
+      }
       if (url.endsWith("/api/v1/auth/login")) {
         const body = JSON.parse(String(init?.body || "{}"));
         if (body.password === "wrong") {
@@ -110,7 +158,7 @@ describe("F11 Frontend Core Shell, Auth, Retailers & Transaction Review", () => 
     vi.stubGlobal("fetch", fetchMock);
 
     const user = userEvent.setup();
-    render(
+    const { unmount } = render(
       <MemoryRouter initialEntries={["/login"]}>
         <AuthProvider>
           <AppRoutes />
@@ -118,22 +166,51 @@ describe("F11 Frontend Core Shell, Auth, Retailers & Transaction Review", () => 
       </MemoryRouter>
     );
 
-    await screen.findByLabelText(/work email/i);
+    // Default Quick Login ON: displays role sections & hides email/password inputs
+    const toggle = screen.getByRole("switch", { name: /quick login/i });
+    expect(toggle).toBeChecked();
+    expect(await screen.findByText("Field Representatives")).toBeInTheDocument();
+    expect(screen.getByText("Managers")).toBeInTheDocument();
+    expect(screen.getByText("Admins")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/work email/i)).not.toBeInTheDocument();
+
+    // Toggling Quick Login OFF renders standard Work Email + Password form
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(await screen.findByLabelText(/work email/i)).toBeInTheDocument();
     await user.type(screen.getByLabelText(/work email/i), "rep.test@khaatavoice.in");
     await user.type(screen.getByLabelText(/password/i), "wrong");
     await user.click(screen.getByRole("button", { name: /sign in/i }));
-
     expect(await screen.findByText(/invalid email or password/i)).toBeInTheDocument();
 
-    await user.clear(screen.getByLabelText(/password/i));
-    await user.type(screen.getByLabelText(/password/i), "Pass#2026");
-    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    // Toggle Quick Login back ON and sign in by clicking user card
+    await user.click(toggle);
+    const repCard = await screen.findByRole("button", { name: /ravi field rep/i });
+    await user.click(repCard);
+    expect(await screen.findByText(/user account is suspended/i)).toBeInTheDocument();
 
+    await user.click(repCard);
     expect(await screen.findByText(/welcome, ravi field rep/i)).toBeInTheDocument();
     expect(screen.getByText(/DB: GCP_LIVE/i)).toBeInTheDocument();
     expect(screen.getByText(/ERP: LIVE_ODOO_ERP/i)).toBeInTheDocument();
     expect(await screen.findByText("Kumar Stores")).toBeInTheDocument();
     expect(screen.getByText("Lakshmi Traders")).toBeInTheDocument();
+
+    // Verify standard credential sign-in also navigates cleanly when Quick Login is toggled OFF
+    localStorage.clear();
+    unmount();
+    render(
+      <MemoryRouter initialEntries={["/login"]}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    await user.click(screen.getByRole("switch", { name: /quick login/i }));
+    await user.type(await screen.findByLabelText(/work email/i), "rep.test@khaatavoice.in");
+    await user.type(screen.getByLabelText(/password/i), "Pass#2026");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+    expect(await screen.findByText(/welcome, ravi field rep/i)).toBeInTheDocument();
   });
 
   it("filters live retailers by CREDIT_HOLD status", async () => {

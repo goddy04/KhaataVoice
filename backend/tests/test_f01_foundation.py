@@ -520,3 +520,44 @@ async def test_fastapi_status_reports_gcp_live_mode_when_configured() -> None:
             assert body["config"]["persistence_mode"] == "GCP_LIVE"
             assert body["persistence"]["operational"]["engine"] == "google-cloud-firestore"
             assert body["persistence"]["analytics"]["engine"] == "google-cloud-bigquery"
+
+
+def test_firestore_list_transactions_skips_unrecognized_cross_branch_docs() -> None:
+    mock_client = MagicMock()
+    repo = FirestoreOperationalRepository(
+        project="khaatavoice-prod", database="(default)", client=mock_client
+    )
+
+    valid_txn = Transaction(
+        retailer_id="KV-RET-001",
+        representative_id="usr_rep_1",
+        transaction_type=TransactionType.CASH_PAYMENT,
+        cash_received=Decimal("1000.00"),
+    ).model_dump(mode="json")
+
+    valid_doc = MagicMock(id=valid_txn["id"])
+    valid_doc.to_dict.return_value = valid_txn
+
+    invalid_doc = MagicMock(id="txn_cross_branch_sales_order")
+    invalid_doc.to_dict.return_value = {
+        "id": "txn_cross_branch_sales_order",
+        "retailer_id": "KV-RET-001",
+        "representative_id": "usr_rep_1",
+        "transaction_type": "SALES_ORDER",
+        "cash_received": "0",
+        "return_amount": "0",
+    }
+
+    query_ref = MagicMock()
+    query_ref.limit.return_value.stream.return_value = [invalid_doc, valid_doc]
+    mock_client.collection.return_value = query_ref
+
+    items = repo.list_transactions(limit=100)
+    assert len(items) == 1
+    assert items[0].id == valid_txn["id"]
+
+    # Direct lookup on incompatible doc returns None instead of crashing 500
+    bad_snap = MagicMock(exists=True, id="txn_cross_branch_sales_order")
+    bad_snap.to_dict.return_value = invalid_doc.to_dict.return_value
+    mock_client.collection.return_value.document.return_value.get.return_value = bad_snap
+    assert repo.get_transaction("txn_cross_branch_sales_order") is None

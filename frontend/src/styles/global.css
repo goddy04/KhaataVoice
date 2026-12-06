@@ -558,11 +558,42 @@ textarea {
 
 .login-card {
   width: 100%;
-  max-width: 440px;
+  max-width: 720px;
   background: var(--color-surface);
   border-radius: 18px;
   padding: 32px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+}
+
+.jury-user-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 10px;
+}
+
+.jury-user-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.jury-user-card:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-tint);
+  box-shadow: var(--shadow-sm);
+}
+
+.jury-user-card:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 /* ---------------------------------------------------- Notifications Drawer */

@@ -25,6 +25,10 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=256)
 
 
+class QuickLoginRequest(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=128)
+
+
 class UserPublicProfile(BaseModel):
     id: str
     name: str
@@ -56,6 +60,12 @@ class LoginResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: UserPublicProfile
+
+
+class QuickLoginUsersResponse(BaseModel):
+    enabled: bool
+    count: int
+    users: list[UserPublicProfile]
 
 
 class LogoutResponse(BaseModel):
@@ -165,6 +175,98 @@ def logout(
         metadata={"jti": payload.jti, "role": user.role.value},
     )
     return LogoutResponse(revoked_jti=payload.jti)
+
+
+_ROLE_DISPLAY_ORDER: dict[UserRole, int] = {
+    UserRole.FIELD_REPRESENTATIVE: 0,
+    UserRole.DELIVERY_REPRESENTATIVE: 1,
+    UserRole.SALES_MANAGER: 2,
+    UserRole.DISTRIBUTOR_ADMIN: 3,
+    UserRole.AUDITOR: 4,
+}
+
+
+@router.get(
+    "/quick-login-users",
+    response_model=QuickLoginUsersResponse,
+    summary="List active user accounts grouped by role for one-click jury demo login",
+)
+def list_quick_login_users(request: Request) -> QuickLoginUsersResponse:
+    settings = request.app.state.settings
+    if not getattr(settings, "jury_quick_login_enabled", True):
+        return QuickLoginUsersResponse(enabled=False, count=0, users=[])
+
+    persistence = getattr(request.app.state, "persistence", None)
+    if persistence is None:
+        raise PersistenceError("Persistence layer is unavailable")
+
+    active_users = [
+        u for u in persistence.operational.list_users() if u.status == UserStatus.ACTIVE
+    ]
+    active_users.sort(
+        key=lambda u: (_ROLE_DISPLAY_ORDER.get(u.role, 99), u.name.lower(), u.email.lower())
+    )
+    profiles = [UserPublicProfile.from_user(u) for u in active_users]
+    return QuickLoginUsersResponse(enabled=True, count=len(profiles), users=profiles)
+
+
+@router.post(
+    "/quick-login",
+    response_model=LoginResponse,
+    summary="One-click jury demo login for a selected active user account",
+)
+def quick_login(body: QuickLoginRequest, request: Request) -> LoginResponse:
+    settings = request.app.state.settings
+    if not getattr(settings, "jury_quick_login_enabled", True):
+        raise AuthorizationError("Quick login is disabled in this environment")
+
+    persistence = getattr(request.app.state, "persistence", None)
+    if persistence is None:
+        raise PersistenceError("Persistence layer is unavailable")
+
+    user = persistence.operational.get_user(body.user_id.strip())
+    if user is None:
+        _emit_auth_audit(
+            request,
+            actor_id=f"unknown:{body.user_id}",
+            event_type="AUTH_LOGIN",
+            result_status="FAILED_USER_NOT_FOUND",
+            metadata={"user_id": body.user_id, "auth_mode": "jury_quick_login"},
+        )
+        raise AuthenticationError("Selected user account was not found")
+
+    if user.status != UserStatus.ACTIVE:
+        _emit_auth_audit(
+            request,
+            actor_id=user.id,
+            event_type="AUTH_LOGIN",
+            result_status=f"DENIED_{user.status.value}",
+            metadata={
+                "email": user.email,
+                "role": user.role.value,
+                "auth_mode": "jury_quick_login",
+            },
+        )
+        raise AuthorizationError(f"User account is {user.status.value.lower()}")
+
+    token, expires_in, jti, _ = create_access_token(user, settings)
+    _emit_auth_audit(
+        request,
+        actor_id=user.id,
+        event_type="AUTH_LOGIN",
+        result_status="SUCCESS",
+        metadata={
+            "email": user.email,
+            "role": user.role.value,
+            "jti": jti,
+            "auth_mode": "jury_quick_login",
+        },
+    )
+    return LoginResponse(
+        access_token=token,
+        expires_in=expires_in,
+        user=UserPublicProfile.from_user(user),
+    )
 
 
 @router.get("/me", response_model=UserPublicProfile, summary="Get authenticated user profile & permissions")

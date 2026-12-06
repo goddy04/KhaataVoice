@@ -215,10 +215,13 @@ class BigQueryAnalyticsRepository(AnalyticsRepository):
         rows = self._client.query(sql, job_config=job_config, location=self._location).result()
         results: list[AuditEvent] = []
         for row in rows:
-            data = dict(row)
-            data["request_metadata"] = json.loads(data["request_metadata"] or "{}")
-            data["response_metadata"] = json.loads(data["response_metadata"] or "{}")
-            results.append(AuditEvent.model_validate(data))
+            try:
+                data = dict(row)
+                data["request_metadata"] = json.loads(data.get("request_metadata") or "{}")
+                data["response_metadata"] = json.loads(data.get("response_metadata") or "{}")
+                results.append(AuditEvent.model_validate(data))
+            except Exception as exc:
+                logger.warning("Skipping unreadable BigQuery audit_events row: %s", exc)
         return results
 
     def append_usage_cost(self, record: TransactionUsageCost) -> TransactionUsageCost:
@@ -282,15 +285,18 @@ class BigQueryAnalyticsRepository(AnalyticsRepository):
         rows = self._client.query(sql, job_config=job_config, location=self._location).result()
         results: list[TransactionUsageCost] = []
         for row in rows:
-            data = dict(row)
-            for field in (
-                "measured_ai_cost_usd",
-                "estimated_ai_cost_usd",
-                "infrastructure_cost_usd",
-                "human_handling_cost_usd",
-                "total_estimated_cost_usd",
-            ):
-                if data.get(field) is not None and not isinstance(data[field], Decimal):
-                    data[field] = Decimal(str(data[field]))
-            results.append(TransactionUsageCost.model_validate(data))
+            try:
+                data = dict(row)
+                for field in (
+                    "measured_ai_cost_usd",
+                    "estimated_ai_cost_usd",
+                    "infrastructure_cost_usd",
+                    "human_handling_cost_usd",
+                    "total_estimated_cost_usd",
+                ):
+                    if data.get(field) is not None and not isinstance(data[field], Decimal):
+                        data[field] = Decimal(str(data[field]))
+                results.append(TransactionUsageCost.model_validate(data))
+            except Exception as exc:
+                logger.warning("Skipping unreadable BigQuery usage_costs row: %s", exc)
         return results

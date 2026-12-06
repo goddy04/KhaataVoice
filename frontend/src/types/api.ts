@@ -49,6 +49,12 @@ export interface LoginResponse {
   user: UserPublicProfile;
 }
 
+export interface QuickLoginUsersResponse {
+  enabled: boolean;
+  count: number;
+  users: UserPublicProfile[];
+}
+
 export interface SystemStatusResponse {
   status: string;
   config: {

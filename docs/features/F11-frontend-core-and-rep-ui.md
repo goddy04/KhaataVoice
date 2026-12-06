@@ -129,3 +129,20 @@ Build the responsive, installable **React + TypeScript + Vite Progressive Web Ap
     - Guarded `handleEscalate` to block submission if `!activeConfirmation`, and included `confirmation_id: activeConfirmation.id` in the escalation payload.
     - Disabled the **Escalate for Manager Approval** button when `!activeConfirmation` and displayed a prompt instructing the rep to confirm version `vN` before escalating.
   - `frontend/src/tests/f11_core.test.tsx`: Added Vitest test verifying `Escalate for Manager Approval` is disabled before confirmation, enables after confirming `v1`, and submits `confirmation_id` to `/api/v1/approvals/escalate`.
+
+---
+
+## 9. Post-Approval Amendment — Quick Login Toggle & Role-Grouped User Directory
+
+- **Behavior Change:** On `/login`, a **Quick Login** switch (`role="switch"`, `aria-label="Quick Login"`) defaults to **On** for effortless jury/demo role switching while preserving the standard Argon2id **Work Email & Password** login form when toggled **Off** (or when `JURY_QUICK_LOGIN_ENABLED=false` server-side).
+- **Exact File & UI Changes:**
+  - `frontend/src/types/api.ts`: Added `QuickLoginUsersResponse`.
+  - `frontend/src/api/client.ts`: Added `api.auth.quickLoginUsers()` and `api.auth.quickLogin(userId)`.
+  - `frontend/src/context/AuthContext.tsx`: Added `quickLogin(userId)` alongside `login(email, password)`.
+  - `frontend/src/pages/LoginPage.tsx`:
+    - Added top **Quick Login** toggle (`On` by default; auto-disables to standard mode if `res.enabled === false`).
+    - When `Quick Login` is **On**: loads active users from `/api/v1/auth/quick-login-users` and renders clickable user cards grouped under **Field Representatives**, **Managers**, and **Admins** (plus **Delivery Representatives** and **Auditors** when present). Clicking any user signs into that role via JWT and redirects to `/dashboard` (or original protected route).
+    - When `Quick Login` is **Off**: renders the standard **Work Email**, **Password**, and **Sign In** form backed by `POST /api/v1/auth/login`.
+  - `frontend/src/styles/global.css`: Widened `.login-card` (`max-width: 720px`) and added `.jury-user-grid` / `.jury-user-card` styles.
+  - `frontend/src/tests/f11_core.test.tsx`: Updated auth UI test to verify default **Quick Login** role directory, toggling **Off** to validate standard email/password error handling & login, and toggling **On** to click into a user role with live `DB: GCP_LIVE` / `ERP: LIVE_ODOO_ERP` badges.
+- **Verification:** `npm --prefix frontend run build` (`tsc -b && vite build`) passed; `npm --prefix frontend test` (**3 test files, 7 tests passed**); `pytest backend/tests -v` (**56 passed**).

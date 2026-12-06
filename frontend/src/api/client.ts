@@ -20,6 +20,7 @@ import type {
   NotificationItem,
   NotificationListResponse,
   PolicyRule,
+  QuickLoginUsersResponse,
   RetailerListResponse,
   ReturnType,
   SystemStatusResponse,
@@ -150,6 +151,14 @@ export const api = {
         method: "POST",
         skipAuth: true,
         body: JSON.stringify({ email, password }),
+      }),
+    quickLoginUsers: () =>
+      apiRequest<QuickLoginUsersResponse>("/api/v1/auth/quick-login-users", { skipAuth: true }),
+    quickLogin: (userId: string) =>
+      apiRequest<LoginResponse>("/api/v1/auth/quick-login", {
+        method: "POST",
+        skipAuth: true,
+        body: JSON.stringify({ user_id: userId }),
       }),
     me: () => apiRequest<UserPublicProfile>("/api/v1/auth/me"),
     logout: () => apiRequest<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),

@@ -416,3 +416,83 @@ def test_firestore_repo_revoke_and_check_token() -> None:
 
     doc_ref.get.return_value = MagicMock(exists=False)
     assert repo.is_token_revoked("jti_missing") is False
+
+
+@pytest.mark.asyncio
+async def test_jury_quick_login_lists_active_users_and_enforces_rbac_and_toggle(tmp_path: Path) -> None:
+    db_file = tmp_path / "f02_quick_login.db"
+    rep = _seed_user(
+        db_file,
+        email="rep@dist.in",
+        password="FieldRepPass#1",
+        role=UserRole.FIELD_REPRESENTATIVE,
+        retailer_ids=["KV-RET-001"],
+    )
+    mgr = _seed_user(
+        db_file,
+        email="mgr@dist.in",
+        password="MgrPass#1",
+        role=UserRole.SALES_MANAGER,
+    )
+    suspended = _seed_user(
+        db_file,
+        email="suspended@dist.in",
+        password="SuspPass#1",
+        role=UserRole.FIELD_REPRESENTATIVE,
+        status=UserStatus.SUSPENDED,
+    )
+
+    cfg = Settings(
+        _env_file=None,
+        data_backend="sqlite",
+        sqlite_db_path=str(db_file),
+        jwt_secret_key="f02-quick-secret-key-at-least-32-bytes-long",
+        jury_quick_login_enabled=True,
+    )
+    app = create_app(settings=cfg)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            r_list = await client.get("/api/v1/auth/quick-login-users")
+            assert r_list.status_code == 200
+            data = r_list.json()
+            assert data["enabled"] is True
+            assert data["count"] == 2
+            ids = {u["id"] for u in data["users"]}
+            assert ids == {rep.id, mgr.id}
+            assert all("password_hash" not in u for u in data["users"])
+
+            # Quick login as rep -> valid JWT & RBAC preserved
+            r_login_rep = await client.post("/api/v1/auth/quick-login", json={"user_id": rep.id})
+            assert r_login_rep.status_code == 200
+            tok = r_login_rep.json()["access_token"]
+            assert r_login_rep.json()["user"]["role"] == "FIELD_REPRESENTATIVE"
+            me = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"})
+            assert me.status_code == 200
+            assert me.json()["id"] == rep.id
+
+            # Suspended account still blocked -> 403
+            r_susp = await client.post("/api/v1/auth/quick-login", json={"user_id": suspended.id})
+            assert r_susp.status_code == 403
+
+    # Disabled toggle shuts down quick login cleanly
+    cfg_disabled = Settings(
+        _env_file=None,
+        data_backend="sqlite",
+        sqlite_db_path=str(db_file),
+        jwt_secret_key="f02-quick-secret-key-at-least-32-bytes-long",
+        jury_quick_login_enabled=False,
+    )
+    app_disabled = create_app(settings=cfg_disabled)
+    async with app_disabled.router.lifespan_context(app_disabled):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app_disabled), base_url="http://test"
+        ) as client:
+            r_off = await client.get("/api/v1/auth/quick-login-users")
+            assert r_off.status_code == 200
+            assert r_off.json()["enabled"] is False
+            assert r_off.json()["users"] == []
+            assert (
+                await client.post("/api/v1/auth/quick-login", json={"user_id": rep.id})
+            ).status_code == 403

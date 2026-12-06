@@ -154,3 +154,16 @@ Implement production-grade authentication, server-side role-based access control
 ### Known Limitations / Outstanding Issues
 - Rate limiter uses in-memory per-instance sliding windows (suitable for single-instance / hackathon Cloud Run; distributed multi-instance rate limiting can later back onto Redis/Cloud Armor).
 - Admin user CRUD REST endpoints (`GET/POST/PATCH /api/v1/admin/users`) are scoped to `F05`; initial users can be created via `backend/scripts/bootstrap_user.py`.
+
+---
+
+## 8. Post-Approval Amendment — Toggleable Jury Quick-Login Endpoints
+
+- **Modified Files:**
+  - `backend/app/core/config.py`: Added `jury_quick_login_enabled: bool = True` (`JURY_QUICK_LOGIN_ENABLED`).
+  - `backend/app/api/v1/auth.py`:
+    - Added `GET /api/v1/auth/quick-login-users` (`QuickLoginUsersResponse`) returning active `UserPublicProfile` accounts sorted by role (`FIELD_REPRESENTATIVE`, `DELIVERY_REPRESENTATIVE`, `SALES_MANAGER`, `DISTRIBUTOR_ADMIN`, `AUDITOR`) and name without exposing `password_hash`. Returns `{ enabled: false, count: 0, users: [] }` when `JURY_QUICK_LOGIN_ENABLED=false`.
+    - Added `POST /api/v1/auth/quick-login` (`QuickLoginRequest(user_id=...)`) verifying `jury_quick_login_enabled` (`403` when disabled), verifying the user exists (`401`) and is `ACTIVE` (`403` on suspended/inactive users), issuing a real signed short-lived JWT via `create_access_token()`, and recording `AUTH_LOGIN` (`auth_mode: "jury_quick_login"`) to BigQuery/SQLite audit logs.
+    - Preserved `POST /api/v1/auth/login` (Argon2id + rate limiting + generic `401` on invalid credentials), `POST /api/v1/auth/logout`, and `GET /api/v1/auth/me` unchanged.
+  - `backend/tests/test_f02_auth_rbac.py`: Added `test_jury_quick_login_lists_active_users_and_enforces_rbac_and_toggle` verifying active-only listing, zero `password_hash` exposure, JWT/RBAC parity, suspended-user `403`, and `jury_quick_login_enabled=False` enforcement.
+- **Verification:** `D:\KhaataVoice\backend\.venv\Scripts\python.exe -m pytest backend/tests -v` — **56 passed, 0 failed**.
