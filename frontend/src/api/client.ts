@@ -10,6 +10,7 @@ import type {
   ApprovalListResponse,
   AuditEventsResponse,
   AuditVerifyResponse,
+  CloudTelemetryResponse,
   CostAssumptions,
   ERPLedgerSnapshot,
   ERPRetailerSummary,
@@ -332,6 +333,7 @@ export const api = {
       apiRequest<UnitEconomicsResponse>(
         `/api/v1/analytics/unit-economics?volumes=${encodeURIComponent(volumes)}`
       ),
+    cloudTelemetry: () => apiRequest<CloudTelemetryResponse>("/api/v1/analytics/cloud-telemetry"),
   },
   notifications: {
     list: () => apiRequest<NotificationListResponse>("/api/v1/notifications"),

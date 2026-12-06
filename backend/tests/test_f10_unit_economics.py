@@ -416,3 +416,12 @@ async def test_analytics_and_admin_cost_assumptions_apis_and_rbac(tmp_path: Path
             assert r_reset.status_code == 200
             assert Decimal(r_reset.json()["ai_audio_input_rate_per_1m_usd"]) == Decimal("3.00")
             assert Decimal(r_reset.json()["manual_processing_minutes_per_txn"]) == Decimal("4.50")
+
+            # 6. Automatic cloud-telemetry endpoint (RBAC + structure)
+            assert (await client.get("/api/v1/analytics/cloud-telemetry", headers=rep_h)).status_code == 403
+            r_ct = await client.get("/api/v1/analytics/cloud-telemetry", headers=adm_h)
+            assert r_ct.status_code == 200
+            ct_body = r_ct.json()
+            assert ct_body["pricing_mode"] == "AUTO_BUILT_IN_PUBLISHED_GCP_RATES"
+            assert "vertex_ai_live" in ct_body
+            assert "bigquery_live" in ct_body

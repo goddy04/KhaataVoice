@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Info, RefreshCw } from "lucide-react";
+import { Cloud, Info, RefreshCw } from "lucide-react";
 import { api, ApiError, formatINR } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/FeedbackStates";
 import { StatusBadge } from "../components/StatusBadge";
@@ -8,6 +8,7 @@ import type {
   AnalyticsAgentUsageResponse,
   AnalyticsOverviewResponse,
   AnalyticsTransactionsResponse,
+  CloudTelemetryResponse,
   UnitEconomicsResponse,
 } from "../types/api";
 
@@ -19,6 +20,7 @@ export const EconomicsPage: React.FC = () => {
   const [economics, setEconomics] = useState<UnitEconomicsResponse | null>(null);
   const [agentUsage, setAgentUsage] = useState<AnalyticsAgentUsageResponse | null>(null);
   const [txns, setTxns] = useState<AnalyticsTransactionsResponse | null>(null);
+  const [cloudTel, setCloudTel] = useState<CloudTelemetryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,16 +28,18 @@ export const EconomicsPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [ov, ue, ag, tx] = await Promise.all([
+      const [ov, ue, ag, tx, ct] = await Promise.all([
         api.analytics.overview(),
         api.analytics.unitEconomics("100,500,1000,5000"),
         api.analytics.agentUsage(),
         api.analytics.transactions(50),
+        api.analytics.cloudTelemetry().catch(() => null),
       ]);
       setOverview(ov);
       setEconomics(ue);
       setAgentUsage(ag);
       setTxns(tx);
+      setCloudTel(ct);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load unit economics analytics.");
     } finally {
@@ -91,6 +95,119 @@ export const EconomicsPage: React.FC = () => {
         <LoadingState message="Computing live BigQuery unit economics & volume scaling..." />
       ) : !economics || !overview || !perTxn ? null : (
         <>
+          {/* Automatic Live Google Cloud Usage Telemetry (Zero Manual Rate Entry) */}
+          {cloudTel && (
+            <section className="card stack-md" style={{ borderColor: "var(--color-primary-soft)" }}>
+              <div className="row-between">
+                <div className="row-gap">
+                  <Cloud size={19} color="var(--color-primary)" />
+                  <div>
+                    <h3 className="card-title">
+                      Live Google Cloud Usage — Auto-Read from <span className="mono">{cloudTel.google_cloud_project}</span>
+                    </h3>
+                    <p className="card-subtitle">
+                      Automatically pulled from live Vertex AI sessions &amp; BigQuery Jobs API using built-in published GCP list rates (zero manual cloud rate entry)
+                    </p>
+                  </div>
+                </div>
+                <StatusBadge value="MEASURED" label="AUTO-READ LIVE GCP" />
+              </div>
+
+              <div className="grid-2">
+                <div
+                  style={{
+                    border: "1px solid var(--color-border)",
+                    borderRadius: "var(--radius-md)",
+                    padding: 14,
+                    background: "var(--color-surface-subtle)",
+                  }}
+                  className="stack-sm"
+                >
+                  <div className="row-between">
+                    <strong>Vertex AI Gemini Live (All Voice Sessions)</strong>
+                    <StatusBadge value="MEASURED" />
+                  </div>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>Model / Region</span>
+                    <span className="mono">
+                      {cloudTel.vertex_ai_live.model} ({cloudTel.vertex_ai_live.location})
+                    </span>
+                  </div>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>Voice Sessions Measured</span>
+                    <strong>
+                      {cloudTel.vertex_ai_live.sessions_with_telemetry} / {cloudTel.vertex_ai_live.total_sessions} sessions (
+                      {cloudTel.vertex_ai_live.total_turns_completed} turns)
+                    </strong>
+                  </div>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>Total Measured Tokens (In / Out)</span>
+                    <strong className="mono">
+                      {cloudTel.vertex_ai_live.total_tokens.toLocaleString("en-IN")} (
+                      {cloudTel.vertex_ai_live.total_input_tokens.toLocaleString("en-IN")} /{" "}
+                      {cloudTel.vertex_ai_live.total_output_tokens.toLocaleString("en-IN")})
+                    </strong>
+                  </div>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>Total Measured Audio (In + Out)</span>
+                    <strong className="mono">
+                      {cloudTel.vertex_ai_live.total_audio_minutes} min ({cloudTel.vertex_ai_live.total_audio_input_seconds}s in /{" "}
+                      {cloudTel.vertex_ai_live.total_audio_output_seconds}s out)
+                    </strong>
+                  </div>
+                  <div className="row-between" style={{ fontSize: "0.9rem", paddingTop: 4, borderTop: "1px solid var(--color-border)" }}>
+                    <strong>Total Live Vertex AI Spend</strong>
+                    <strong className="mono" style={{ color: "var(--color-primary)" }}>
+                      ${cloudTel.vertex_ai_live.total_measured_cost_usd} USD (₹{cloudTel.vertex_ai_live.total_measured_cost_inr})
+                    </strong>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    border: "1px solid var(--color-border)",
+                    borderRadius: "var(--radius-md)",
+                    padding: 14,
+                    background: "var(--color-surface-subtle)",
+                  }}
+                  className="stack-sm"
+                >
+                  <div className="row-between">
+                    <strong>BigQuery &amp; Firestore Live Footprint</strong>
+                    <StatusBadge
+                      value={cloudTel.bigquery_live.status === "live" ? "MEASURED" : "ESTIMATED"}
+                      label={cloudTel.bigquery_live.status === "live" ? "LIVE BIGQUERY API" : cloudTel.bigquery_live.status.toUpperCase()}
+                    />
+                  </div>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>BigQuery Jobs Sampled</span>
+                    <strong className="mono">
+                      {cloudTel.bigquery_live.recent_jobs_sampled} jobs ({cloudTel.bigquery_live.query_jobs_count ?? 0} queries)
+                    </strong>
+                  </div>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>Actual BigQuery Data Billed</span>
+                    <strong className="mono">{cloudTel.bigquery_live.total_mb_billed} MB</strong>
+                  </div>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>BigQuery On-Demand Query Cost</span>
+                    <strong className="mono">${cloudTel.bigquery_live.estimated_query_cost_usd} USD</strong>
+                  </div>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>Firestore Operational Docs ({cloudTel.firestore_operational.database})</span>
+                    <span className="mono">
+                      {cloudTel.firestore_operational.transactions_count} txns · {cloudTel.firestore_operational.sessions_count} sessions ·{" "}
+                      {cloudTel.firestore_operational.users_count} users
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "0.76rem", color: "var(--color-text-muted)", paddingTop: 4, borderTop: "1px solid var(--color-border)" }}>
+                    {cloudTel.bigquery_live.pricing_note}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Primary Economic KPIs */}
           <div className="kpi-grid">
             <div className="kpi-card">
