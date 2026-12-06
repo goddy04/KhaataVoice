@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Cloud, Info, RefreshCw } from "lucide-react";
-import { api, ApiError, formatINR } from "../api/client";
+import { api, ApiError, formatDateTime, formatINR } from "../api/client";
 import { EmptyState, ErrorBanner, LoadingState } from "../components/FeedbackStates";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
@@ -103,14 +103,36 @@ export const EconomicsPage: React.FC = () => {
                   <Cloud size={19} color="var(--color-primary)" />
                   <div>
                     <h3 className="card-title">
-                      Live Google Cloud Usage — Auto-Read from <span className="mono">{cloudTel.google_cloud_project}</span>
+                      Live Google Cloud Usage &amp; Live Billing Catalog — <span className="mono">{cloudTel.google_cloud_project}</span>
                     </h3>
                     <p className="card-subtitle">
-                      Automatically pulled from live Vertex AI sessions &amp; BigQuery Jobs API using built-in published GCP list rates (zero manual cloud rate entry)
+                      {cloudTel.pricing_mode === "LIVE_GCP_BILLING_CATALOG"
+                        ? `Unit prices fetched LIVE from Google Cloud Billing Catalog API (no hardcoded AI or BigQuery rates) · Synced ${formatDateTime(cloudTel.live_pricing_catalog?.fetched_at)}`
+                        : "Automatically pulled from live Vertex AI sessions & BigQuery Jobs API (zero manual rate entry)"}
                     </p>
                   </div>
                 </div>
-                <StatusBadge value="MEASURED" label="AUTO-READ LIVE GCP" />
+                <div className="row-gap">
+                  <StatusBadge
+                    value="MEASURED"
+                    label={
+                      cloudTel.pricing_mode === "LIVE_GCP_BILLING_CATALOG"
+                        ? "LIVE GCP BILLING CATALOG"
+                        : "AUTO-READ LIVE GCP"
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={async () => {
+                      const refreshed = await api.analytics.cloudTelemetry(true).catch(() => null);
+                      if (refreshed) setCloudTel(refreshed);
+                    }}
+                  >
+                    <RefreshCw size={13} />
+                    Sync Live GCP Rates
+                  </button>
+                </div>
               </div>
 
               <div className="grid-2">
@@ -205,6 +227,38 @@ export const EconomicsPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {/* Live Google Cloud Billing Catalog SKU Proof Strip */}
+              {cloudTel.live_pricing_catalog && Object.keys(cloudTel.live_pricing_catalog.skus || {}).length > 0 && (
+                <div
+                  style={{
+                    border: "1px solid var(--color-border)",
+                    borderRadius: "var(--radius-sm)",
+                    padding: "10px 12px",
+                    background: "var(--color-surface)",
+                    fontSize: "0.78rem",
+                  }}
+                  className="stack-xs"
+                >
+                  <div className="row-between">
+                    <strong>Live Google Cloud Billing Catalog SKUs Active</strong>
+                    <span className="mono" style={{ color: "var(--color-text-muted)" }}>
+                      cloudbilling.googleapis.com/v1
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", color: "var(--color-text-secondary)" }}>
+                    {Object.entries(cloudTel.live_pricing_catalog.skus).map(([key, meta]) => (
+                      <span key={key} className="mono">
+                        <strong>{meta.sku_id}</strong> ({meta.description.replace(" - Predictions", "")}:{" "}
+                        {meta.rate_usd_per_1m_tokens
+                          ? `$${meta.rate_usd_per_1m_tokens}/1M`
+                          : `$${meta.rate_usd_per_tib}/TiB`}
+                        )
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           )}
 

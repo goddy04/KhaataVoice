@@ -695,6 +695,20 @@ export interface CloudTelemetryResponse {
   persistence_mode: string;
   google_cloud_project: string;
   pricing_mode: string;
+  live_pricing_catalog?: {
+    source: string;
+    fetched_at: string;
+    bigquery_region: string;
+    vertex_ai_rates_per_1m_usd: {
+      text_input: string;
+      audio_input: string;
+      text_output: string;
+      audio_output: string;
+    };
+    bigquery_analysis_usd_per_tib: string;
+    skus: Record<string, { sku_id: string; description: string; rate_usd_per_1m_tokens?: string; rate_usd_per_tib?: string; service_id: string }>;
+    error: string | null;
+  };
   vertex_ai_live: {
     status: string;
     measurement_type: string;

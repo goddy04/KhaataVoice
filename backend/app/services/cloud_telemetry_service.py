@@ -21,6 +21,7 @@ from app.core.config import Settings
 from app.models.entities import CostAssumptions, User, utc_now
 from app.models.enums import MeasurementType
 from app.persistence.interfaces import PersistenceBundle
+from app.services.gcp_pricing_catalog import LiveGCPPricingCatalog, LivePricingSnapshot
 from app.services.unit_economics_service import UnitEconomicsService
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,7 @@ class CloudTelemetryService:
         self._persistence = persistence
         self._settings = settings
 
-    def _read_live_bigquery_jobs(self) -> dict[str, Any]:
+    def _read_live_bigquery_jobs(self, *, bq_usd_per_tib: Decimal = BQ_ON_DEMAND_USD_PER_TIB) -> dict[str, Any]:
         """Read actual BigQuery jobs & bytes billed via existing `bigquery.Client.list_jobs()`."""
         if self._persistence.mode != "GCP_LIVE":
             return {
@@ -59,6 +60,7 @@ class CloudTelemetryService:
                 "total_bytes_billed": 0,
                 "total_mb_billed": 0.0,
                 "estimated_query_cost_usd": "0.000000",
+                "applied_rate_usd_per_tib": str(bq_usd_per_tib),
                 "pricing_note": "Offline SQLite test mode — live BigQuery Jobs API skipped.",
             }
 
@@ -74,6 +76,7 @@ class CloudTelemetryService:
                 "total_bytes_billed": 0,
                 "total_mb_billed": 0.0,
                 "estimated_query_cost_usd": "0.000000",
+                "applied_rate_usd_per_tib": str(bq_usd_per_tib),
                 "pricing_note": "BigQuery client unavailable.",
             }
 
@@ -88,7 +91,7 @@ class CloudTelemetryService:
                     bytes_processed += int(getattr(job, "total_bytes_processed", None) or 0)
                     bytes_billed += int(getattr(job, "total_bytes_billed", None) or 0)
 
-            est_cost = _q6((Decimal(bytes_billed) / TIB_BYTES) * BQ_ON_DEMAND_USD_PER_TIB)
+            est_cost = _q6((Decimal(bytes_billed) / TIB_BYTES) * bq_usd_per_tib)
             return {
                 "status": "live",
                 "measurement_type": MeasurementType.MEASURED.value,
@@ -101,7 +104,11 @@ class CloudTelemetryService:
                 "total_bytes_billed": bytes_billed,
                 "total_mb_billed": round(bytes_billed / (1024 * 1024), 2),
                 "estimated_query_cost_usd": str(est_cost),
-                "pricing_note": "Priced at official GCP BigQuery on-demand rate ($6.25/TiB; first 1 TiB/month is free).",
+                "applied_rate_usd_per_tib": str(bq_usd_per_tib),
+                "pricing_note": (
+                    f"Priced at live Google Cloud Billing Catalog rate for {self._settings.bigquery_location} "
+                    f"(${bq_usd_per_tib}/TiB; first 1 TiB/month is free)."
+                ),
             }
         except Exception as exc:
             logger.warning("Non-fatal error reading BigQuery jobs telemetry: %s", exc)
@@ -115,37 +122,27 @@ class CloudTelemetryService:
                 "total_bytes_billed": 0,
                 "total_mb_billed": 0.0,
                 "estimated_query_cost_usd": "0.000000",
+                "applied_rate_usd_per_tib": str(bq_usd_per_tib),
                 "pricing_note": f"Could not read BigQuery Jobs API: {exc}",
             }
 
-    def get_cloud_telemetry(self, *, user: User) -> dict[str, Any]:
-        """Aggregate live Vertex AI (all sessions) + live BigQuery Jobs + operational counts."""
+    def get_cloud_telemetry(self, *, user: User, force_refresh: bool = False) -> dict[str, Any]:
+        """Aggregate live GCP Billing Catalog rates + Vertex AI (all sessions) + BigQuery Jobs."""
         ue = UnitEconomicsService(persistence=self._persistence, settings=self._settings)
         stored = ue.get_assumptions(user.assigned_distributor)
-        # Always use official built-in published GCP list rates if any cloud rate was left at 0
-        published_defaults = CostAssumptions(distributor_id=user.assigned_distributor)
+
+        # Fetch live Google Cloud SKU prices directly from Cloud Billing Catalog API (keyless ADC)
+        live_catalog: LivePricingSnapshot = LiveGCPPricingCatalog.get_live_pricing(
+            persistence_mode=self._persistence.mode,
+            bigquery_region=self._settings.bigquery_location,
+            force_refresh=force_refresh,
+        )
         effective_rates = stored.model_copy(
             update={
-                "ai_text_input_rate_per_1m_usd": (
-                    stored.ai_text_input_rate_per_1m_usd
-                    if stored.ai_text_input_rate_per_1m_usd > Decimal("0")
-                    else published_defaults.ai_text_input_rate_per_1m_usd
-                ),
-                "ai_audio_input_rate_per_1m_usd": (
-                    stored.ai_audio_input_rate_per_1m_usd
-                    if stored.ai_audio_input_rate_per_1m_usd > Decimal("0")
-                    else published_defaults.ai_audio_input_rate_per_1m_usd
-                ),
-                "ai_text_output_rate_per_1m_usd": (
-                    stored.ai_text_output_rate_per_1m_usd
-                    if stored.ai_text_output_rate_per_1m_usd > Decimal("0")
-                    else published_defaults.ai_text_output_rate_per_1m_usd
-                ),
-                "ai_audio_output_rate_per_1m_usd": (
-                    stored.ai_audio_output_rate_per_1m_usd
-                    if stored.ai_audio_output_rate_per_1m_usd > Decimal("0")
-                    else published_defaults.ai_audio_output_rate_per_1m_usd
-                ),
+                "ai_text_input_rate_per_1m_usd": live_catalog.vertex_text_input_per_1m_usd,
+                "ai_audio_input_rate_per_1m_usd": live_catalog.vertex_audio_input_per_1m_usd,
+                "ai_text_output_rate_per_1m_usd": live_catalog.vertex_text_output_per_1m_usd,
+                "ai_audio_output_rate_per_1m_usd": live_catalog.vertex_audio_output_per_1m_usd,
             }
         )
 
@@ -199,8 +196,10 @@ class CloudTelemetryService:
         total_ai_cost_usd = _q6(total_ai_cost_usd)
         fx = stored.usd_to_inr_rate
 
-        # 2. Live BigQuery Jobs API telemetry
-        bq_telemetry = self._read_live_bigquery_jobs()
+        # 2. Live BigQuery Jobs API telemetry priced at live regional SKU rate
+        bq_telemetry = self._read_live_bigquery_jobs(
+            bq_usd_per_tib=live_catalog.bigquery_analysis_usd_per_tib
+        )
 
         # 3. Live operational entity counts (Firestore/SQLite)
         txns = [
@@ -214,7 +213,8 @@ class CloudTelemetryService:
             "distributor_id": user.assigned_distributor,
             "persistence_mode": self._persistence.mode,
             "google_cloud_project": self._settings.google_cloud_project,
-            "pricing_mode": "AUTO_BUILT_IN_PUBLISHED_GCP_RATES",
+            "pricing_mode": live_catalog.source,
+            "live_pricing_catalog": live_catalog.to_dict(),
             "vertex_ai_live": {
                 "status": "live" if sessions_with_telemetry > 0 else "no_sessions_yet",
                 "measurement_type": MeasurementType.MEASURED.value,

@@ -39,6 +39,7 @@ from app.models.enums import (
 )
 from app.persistence.interfaces import PersistenceBundle
 from app.services.audit_service import AuditService
+from app.services.gcp_pricing_catalog import LiveGCPPricingCatalog
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +74,28 @@ class UnitEconomicsService:
     # ------------------------------------------------------- Cost Assumptions
     def get_assumptions(self, distributor_id: str) -> CostAssumptions:
         existing = self._persistence.operational.get_cost_assumptions(distributor_id)
-        if existing is not None:
-            return existing
-        return CostAssumptions(distributor_id=distributor_id)
+        base = existing if existing is not None else CostAssumptions(distributor_id=distributor_id)
+        if self._persistence.mode == "GCP_LIVE":
+            live_catalog = LiveGCPPricingCatalog.get_live_pricing(
+                persistence_mode=self._persistence.mode,
+                bigquery_region=self._settings.bigquery_location,
+            )
+            if live_catalog.source == "LIVE_GCP_BILLING_CATALOG":
+                sku_ids = ", ".join(
+                    meta["sku_id"]
+                    for k, meta in live_catalog.skus.items()
+                    if k.startswith("vertex_") and meta.get("sku_id")
+                )
+                return base.model_copy(
+                    update={
+                        "ai_pricing_source": f"Google Cloud Billing Catalog API LIVE (SKUs: {sku_ids})",
+                        "ai_text_input_rate_per_1m_usd": live_catalog.vertex_text_input_per_1m_usd,
+                        "ai_audio_input_rate_per_1m_usd": live_catalog.vertex_audio_input_per_1m_usd,
+                        "ai_text_output_rate_per_1m_usd": live_catalog.vertex_text_output_per_1m_usd,
+                        "ai_audio_output_rate_per_1m_usd": live_catalog.vertex_audio_output_per_1m_usd,
+                    }
+                )
+        return base
 
     def update_assumptions(
         self,

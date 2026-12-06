@@ -355,7 +355,10 @@ export const api = {
       apiRequest<UnitEconomicsResponse>(
         `/api/v1/analytics/unit-economics?volumes=${encodeURIComponent(volumes)}`
       ),
-    cloudTelemetry: () => apiRequest<CloudTelemetryResponse>("/api/v1/analytics/cloud-telemetry"),
+    cloudTelemetry: (refresh = false) =>
+      apiRequest<CloudTelemetryResponse>(
+        `/api/v1/analytics/cloud-telemetry${refresh ? "?refresh=true" : ""}`
+      ),
   },
   notifications: {
     list: () => apiRequest<NotificationListResponse>("/api/v1/notifications"),
