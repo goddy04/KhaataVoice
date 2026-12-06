@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from app.core.exceptions import AuthorizationError, ERPNotConfiguredError
 from app.erp.interfaces import ERPIntegrationAdapter
-from app.erp.schemas import ERPLedgerSnapshot, ERPRetailerSummary, ERPTransactionRecord
+from app.erp.schemas import ERPLedgerSnapshot, ERPProduct, ERPRetailerSummary, ERPTransactionRecord
 from app.models.entities import AuditEvent, Retailer, User
 from app.models.enums import ActorType, UserRole
 from app.security.dependencies import get_current_user
@@ -22,6 +22,33 @@ from app.security.rbac import Permission, has_permission
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/retailers", tags=["Retailers"])
+products_router = APIRouter(prefix="/api/v1/products", tags=["Products"])
+
+
+class ProductListResponse(BaseModel):
+    integration_mode: str
+    count: int
+    products: list[ERPProduct]
+
+
+@products_router.get(
+    "",
+    response_model=ProductListResponse,
+    summary="List live sellable products, prices, and available stock from Odoo ERP",
+)
+def list_products(
+    request: Request,
+    search: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=50, ge=1, le=200),
+    _user: User = Depends(get_current_user),
+) -> ProductListResponse:
+    erp = _get_erp(request)
+    items = erp.list_products(search=search, limit=limit)
+    return ProductListResponse(
+        integration_mode=erp.integration_mode,
+        count=len(items),
+        products=items,
+    )
 
 
 class RetailerListResponse(BaseModel):

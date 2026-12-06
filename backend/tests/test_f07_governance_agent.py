@@ -80,8 +80,8 @@ async def test_governed_agent_loop_read_confirm_act_and_close(tmp_path: Path) ->
             # Verify Gemini tool declarations endpoint
             r_tools = await client.get("/api/v1/agent/tools", headers=rep_h)
             assert r_tools.status_code == 200
-            assert r_tools.json()["count"] == 7
-            assert len(get_gemini_tool_declarations()) == 7
+            assert r_tools.json()["count"] == 9
+            assert len(get_gemini_tool_declarations()) == 9
 
             # 1. Start session -> IDLE
             r_ses = await client.post("/api/v1/agent/sessions", headers=rep_h, json={"channel": "web_audio_pwa"})
@@ -666,3 +666,204 @@ async def test_post_commit_immutability_and_manager_approved_in_place_amendment(
             assert r_new.status_code == 200
             assert r_new.json()["tool_result"]["data"]["action"] == "created"
             assert r_new.json()["tool_result"]["data"]["transaction"]["id"] != txn_id
+
+
+# ---------------------------------------------------------------------------
+# 5. Live Product Catalog & Governed Sales Order Workflow (Stock + Credit Limit)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_sales_order_voice_gateway_stock_credit_policy_and_odoo_commit(tmp_path: Path) -> None:
+    db_file = tmp_path / "f07_sales_order.db"
+    _seed_user(db_file, email="rep@dist.in", role=UserRole.FIELD_REPRESENTATIVE, retailers=["KV-RET-001"])
+    _seed_user(db_file, email="mgr@dist.in", role=UserRole.SALES_MANAGER)
+
+    adapter, fake_obj = _make_adapter()
+    cfg = Settings(
+        _env_file=None,
+        data_backend="sqlite",
+        sqlite_db_path=str(db_file),
+        jwt_secret_key="f07-sales-order-secret-key-at-least-32-bytes",
+    )
+    app = create_app(settings=cfg, erp_override=adapter)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            rep_h = await _login(client, "rep@dist.in")
+
+            # 1. REST product catalog endpoint returns live Odoo SKUs & stock
+            r_prods = await client.get("/api/v1/products?search=Atta", headers=rep_h)
+            assert r_prods.status_code == 200
+            assert r_prods.json()["count"] == 1
+            assert r_prods.json()["products"][0]["sku"] == "KV-PROD-001"
+
+            # 2. Voice session: search_products -> draft SALES_ORDER -> check_policy -> confirm -> commit
+            ses_id = (await client.post("/api/v1/agent/sessions", headers=rep_h, json={})).json()["id"]
+            r_sp = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={"event_type": "TOOL_CALL", "tool_name": "search_products", "arguments": {"query": "Atta"}},
+            )
+            assert r_sp.status_code == 200
+            assert r_sp.json()["tool_result"]["data"]["count"] == 1
+
+            r_dr = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {
+                        "retailer_id": "KV-RET-001",
+                        "cash_received": 0,
+                        "return_amount": 0,
+                        "return_type": "none",
+                        "order_items": [
+                            {"product_identifier": "KV-PROD-001", "quantity": 5},
+                            {"product_identifier": "Tata Salt", "quantity": 10},
+                        ],
+                        "notes": "Weekly restock order",
+                    },
+                },
+            )
+            assert r_dr.status_code == 200
+            txn_data = r_dr.json()["tool_result"]["data"]["transaction"]
+            assert txn_data["transaction_type"] == "SALES_ORDER"
+            assert Decimal(txn_data["order_total"]) == Decimal("1680.00")
+            assert len(txn_data["order_items"]) == 2
+            txn_id = txn_data["id"]
+
+            r_pol = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={"event_type": "TOOL_CALL", "tool_name": "check_policy", "arguments": {}},
+            )
+            assert r_pol.status_code == 200
+            assert r_pol.json()["tool_result"]["data"]["decision"] == "ALLOWED"
+            assert Decimal(r_pol.json()["tool_result"]["data"]["projected_outstanding_balance"]) == Decimal("20180.00")
+
+            conf_id = (
+                await client.post(
+                    f"/api/v1/agent/sessions/{ses_id}/events",
+                    headers=rep_h,
+                    json={
+                        "event_type": "TOOL_CALL",
+                        "tool_name": "record_confirmation",
+                        "arguments": {
+                            "confirmation_text": "Kumar Stores Sales Order: 5 Aashirvaad Atta + 10 Tata Salt = ₹1,680",
+                            "expected_version": 1,
+                        },
+                    },
+                )
+            ).json()["tool_result"]["data"]["confirmation"]["id"]
+
+            r_cmt = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "commit_txn",
+                    "arguments": {"transaction_id": txn_id, "confirmation_id": conf_id},
+                },
+            )
+            assert r_cmt.status_code == 200
+            erp_res = r_cmt.json()["tool_result"]["data"]["erp_result"]
+            assert erp_res["erp_transaction_id"].startswith("SO:")
+            assert erp_res["delivery_state"] == "done"
+            assert erp_res["invoice_erp_id"].startswith("INV:")
+            assert Decimal(erp_res["updated_outstanding_balance"]) == Decimal("20180.00")
+            assert len(fake_obj.sale_orders) == 1
+            assert fake_obj.sale_orders[0]["state"] == "sale"
+            assert fake_obj.sale_orders[0]["invoice_status"] == "invoiced"
+            assert fake_obj.pickings[0]["state"] == "done"
+            assert fake_obj.sale_orders[0]["client_order_ref"].startswith("Weekly restock order | KV:")
+
+            # 3. Stock shortage + credit limit overage trigger REQUIRES_APPROVAL (HITL)!
+            r_big = await client.post(
+                "/api/v1/transactions/draft",
+                headers=rep_h,
+                json={
+                    "retailer_id": "KV-RET-001",
+                    "order_items": [{"product": "KV-PROD-001", "quantity": 150}],
+                    "notes": "Bulk festival order",
+                },
+            )
+            assert r_big.status_code == 201
+            big_id = r_big.json()["id"]
+            r_big_val = await client.post(f"/api/v1/transactions/{big_id}/validate", headers=rep_h)
+            assert r_big_val.status_code == 200
+            val_body = r_big_val.json()["validation"]
+            assert val_body["decision"] == "REQUIRES_APPROVAL"
+            policy_ids = {v["policy_id"] for v in val_body["violated_policies"]}
+            assert "ODOO_CREDIT_LIMIT" in policy_ids
+            assert "ODOO_STOCK_SHORTAGE" in policy_ids
+
+            # 4. Cross-session resume of a CONFIRMED-but-uncommitted Sales Order (leaving /voice tab and returning)
+            ses_a = (await client.post("/api/v1/agent/sessions", headers=rep_h, json={})).json()["id"]
+            r_uncomm = await client.post(
+                f"/api/v1/agent/sessions/{ses_a}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {
+                        "retailer_id": "KV-RET-001",
+                        "cash_received": 0,
+                        "return_amount": 0,
+                        "return_type": "none",
+                        "order_items": [{"product_identifier": "KV-PROD-002", "quantity": 5}],
+                        "notes": "Morning delivery",
+                    },
+                },
+            )
+            uncomm_id = r_uncomm.json()["tool_result"]["data"]["transaction"]["id"]
+            await client.post(
+                f"/api/v1/agent/sessions/{ses_a}/events",
+                headers=rep_h,
+                json={"event_type": "TOOL_CALL", "tool_name": "check_policy", "arguments": {}},
+            )
+            uncomm_conf_id = (
+                await client.post(
+                    f"/api/v1/agent/sessions/{ses_a}/events",
+                    headers=rep_h,
+                    json={
+                        "event_type": "TOOL_CALL",
+                        "tool_name": "record_confirmation",
+                        "arguments": {"confirmation_text": "5 Tata Salt = ₹140", "expected_version": 1},
+                    },
+                )
+            ).json()["tool_result"]["data"]["confirmation"]["id"]
+            # Rep accidentally leaves /voice tab -> session closes before commit
+            await client.post(f"/api/v1/agent/sessions/{ses_a}/close", headers=rep_h)
+
+            # Rep opens a brand-new voice session -> recalls & resumes the CONFIRMED order and commits it!
+            ses_b = (await client.post("/api/v1/agent/sessions", headers=rep_h, json={})).json()["id"]
+            r_list = await client.post(
+                f"/api/v1/agent/sessions/{ses_b}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "list_my_transactions",
+                    "arguments": {"pending_only": True, "resume_transaction_id": uncomm_id},
+                },
+            )
+            assert r_list.status_code == 200
+            list_data = r_list.json()["tool_result"]["data"]
+            assert list_data["resumed_transaction"]["id"] == uncomm_id
+            assert list_data["resumed_transaction"]["transaction_status"] == "CONFIRMED"
+            assert list_data["resumed_confirmation"]["id"] == uncomm_conf_id
+
+            # Now commit directly in Session B without recreating a duplicate order!
+            r_resume_cmt = await client.post(
+                f"/api/v1/agent/sessions/{ses_b}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "commit_txn",
+                    "arguments": {"confirmation_id": uncomm_conf_id},
+                },
+            )
+            assert r_resume_cmt.status_code == 200
+            assert r_resume_cmt.json()["tool_result"]["data"]["transaction"]["id"] == uncomm_id
+            assert len(fake_obj.sale_orders) == 2  # Original SO + this resumed SO, zero duplicate!

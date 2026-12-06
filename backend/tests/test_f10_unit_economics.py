@@ -422,6 +422,7 @@ async def test_analytics_and_admin_cost_assumptions_apis_and_rbac(tmp_path: Path
             r_ct = await client.get("/api/v1/analytics/cloud-telemetry", headers=adm_h)
             assert r_ct.status_code == 200
             ct_body = r_ct.json()
-            assert ct_body["pricing_mode"] == "AUTO_BUILT_IN_PUBLISHED_GCP_RATES"
+            assert ct_body["pricing_mode"] in {"OFFLINE_TEST_FALLBACK", "LIVE_GCP_BILLING_CATALOG"}
+            assert "live_pricing_catalog" in ct_body
             assert "vertex_ai_live" in ct_body
             assert "bigquery_live" in ct_body

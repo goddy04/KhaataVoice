@@ -9,6 +9,7 @@ from typing import Any
 from app.erp.schemas import (
     ERPLedgerSnapshot,
     ERPPostingResult,
+    ERPProduct,
     ERPRetailerSummary,
     ERPTransactionRecord,
     ERPTransactionStatus,
@@ -103,6 +104,31 @@ class ERPIntegrationAdapter(ABC):
         """Retrieve live status of a previously posted ERP transaction."""
 
     @abstractmethod
+    def list_products(
+        self,
+        *,
+        search: str | None = None,
+        limit: int = 50,
+    ) -> list[ERPProduct]:
+        """Retrieve live sellable products, prices, and available stock from ERP."""
+
+    @abstractmethod
+    def resolve_product(self, product_identifier: str | int) -> ERPProduct:
+        """Resolve a single product by Odoo ID, SKU (default_code), or product name."""
+
+    @abstractmethod
+    def post_sales_order(
+        self,
+        *,
+        retailer_identifier: str,
+        order_items: list[dict[str, Any]],
+        idempotency_key: str,
+        currency: str = "INR",
+        notes: str | None = None,
+    ) -> ERPPostingResult:
+        """Idempotently create and confirm a Sales Order (`sale.order`) in the ERP."""
+
+    @abstractmethod
     def amend_committed_transaction(
         self,
         *,
@@ -114,5 +140,6 @@ class ERPIntegrationAdapter(ABC):
         idempotency_key: str,
         currency: str = "INR",
         notes: str | None = None,
+        new_order_items: list[dict[str, Any]] | None = None,
     ) -> ERPPostingResult:
-        """Manager-approved in-place amendment of a committed ERP payment/credit note."""
+        """Manager-approved in-place amendment of a committed ERP payment, credit note, or sales order."""

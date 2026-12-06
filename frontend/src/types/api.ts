@@ -13,7 +13,8 @@ export type TransactionType =
   | "CASH_PAYMENT"
   | "PRODUCT_RETURN"
   | "DAMAGED_GOODS_RETURN"
-  | "COMBINED_PAYMENT_AND_RETURN";
+  | "COMBINED_PAYMENT_AND_RETURN"
+  | "SALES_ORDER";
 
 export type TransactionStatus =
   | "DRAFT"
@@ -87,6 +88,8 @@ export interface ERPRetailerSummary {
   email: string | null;
   phone: string | null;
   outstanding_balance: string;
+  advance_credit?: string;
+  uninvoiced_orders_total?: string;
   credit_limit: string;
   available_credit: string;
   credit_overage: string;
@@ -111,6 +114,8 @@ export interface ERPTransactionRecord {
 export interface ERPLedgerSnapshot {
   retailer: ERPRetailerSummary;
   outstanding_balance: string;
+  advance_credit?: string;
+  uninvoiced_orders_total?: string;
   credit_limit: string;
   available_credit: string;
   credit_overage: string;
@@ -137,6 +142,33 @@ export interface RetailerListResponse {
   retailers: ERPRetailerSummary[];
 }
 
+export interface ERPProduct {
+  id: number;
+  sku: string | null;
+  name: string;
+  unit_price: string;
+  uom: string;
+  qty_available: string;
+  currency: string;
+}
+
+export interface ProductListResponse {
+  integration_mode: string;
+  count: number;
+  products: ERPProduct[];
+}
+
+export interface SalesOrderItem {
+  product_id: number;
+  sku: string | null;
+  product_name: string;
+  quantity: string;
+  uom: string;
+  unit_price: string;
+  subtotal: string;
+  available_qty: string | null;
+}
+
 export interface TransactionRecord {
   id: string;
   external_erp_transaction_id: string | null;
@@ -146,6 +178,8 @@ export interface TransactionRecord {
   cash_received: string;
   return_amount: string;
   return_type: ReturnType;
+  order_items?: SalesOrderItem[];
+  order_total?: string;
   currency: string;
   transaction_status: TransactionStatus;
   transaction_version: number;
@@ -667,6 +701,20 @@ export interface CloudTelemetryResponse {
   persistence_mode: string;
   google_cloud_project: string;
   pricing_mode: string;
+  live_pricing_catalog?: {
+    source: string;
+    fetched_at: string;
+    bigquery_region: string;
+    vertex_ai_rates_per_1m_usd: {
+      text_input: string;
+      audio_input: string;
+      text_output: string;
+      audio_output: string;
+    };
+    bigquery_analysis_usd_per_tib: string;
+    skus: Record<string, { sku_id: string; description: string; rate_usd_per_1m_tokens?: string; rate_usd_per_tib?: string; service_id: string }>;
+    error: string | null;
+  };
   vertex_ai_live: {
     status: string;
     measurement_type: string;

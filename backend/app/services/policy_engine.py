@@ -87,9 +87,12 @@ class PolicyEngine:
         }
 
         current_outstanding = ledger.outstanding_balance
+        advance_credit = getattr(ledger, "advance_credit", Decimal("0.00"))
+        uninvoiced_orders = getattr(ledger, "uninvoiced_orders_total", Decimal("0.00"))
+        effective_outstanding = current_outstanding - advance_credit + uninvoiced_orders
         projected_outstanding = max(
             Decimal("0.00"),
-            current_outstanding - transaction.cash_received - transaction.return_amount,
+            effective_outstanding + transaction.order_total - transaction.cash_received - transaction.return_amount,
         )
         remaining_credit = (
             max(Decimal("0.00"), ledger.credit_limit - projected_outstanding)
@@ -169,7 +172,7 @@ class PolicyEngine:
         elif (
             ledger.seed_policy.use_partner_credit_limit
             and ledger.credit_limit > Decimal("0")
-            and ledger.account_status == AccountStatus.CREDIT_HOLD
+            and (ledger.account_status == AccountStatus.CREDIT_HOLD or transaction.order_total > Decimal("0"))
             and projected_outstanding > ledger.credit_limit
         ):
             violations.append(
@@ -181,11 +184,30 @@ class PolicyEngine:
                     observed_value=projected_outstanding,
                     requirement=ApprovalRequirement.MANAGER_APPROVAL,
                     reason=(
-                        f"Retailer '{ledger.retailer.name}' remains on CREDIT_HOLD: projected balance "
-                        f"₹{projected_outstanding} still exceeds Odoo credit limit ₹{ledger.credit_limit}."
+                        f"Retailer '{ledger.retailer.name}' projected balance ₹{projected_outstanding} "
+                        f"exceeds Odoo credit limit ₹{ledger.credit_limit}; Sales Manager approval required."
                     ),
                 )
             )
+
+        # 2b. Live Odoo inventory stock check for Sales Order line items
+        for item in transaction.order_items:
+            if item.available_qty is not None and item.quantity > item.available_qty:
+                violations.append(
+                    PolicyViolation(
+                        policy_id="ODOO_STOCK_SHORTAGE",
+                        policy_name="Odoo Inventory Stock Availability",
+                        policy_type=PolicyType.APPROVAL_THRESHOLD,
+                        configured_limit=item.available_qty,
+                        observed_value=item.quantity,
+                        requirement=ApprovalRequirement.MANAGER_APPROVAL,
+                        reason=(
+                            f"Ordered {item.quantity} {item.uom} of '{item.product_name}' "
+                            f"exceeds live Odoo stock ({item.available_qty} {item.uom}); "
+                            "Sales Manager approval required for backorder."
+                        ),
+                    )
+                )
 
         # 3. Evaluate active Firestore/DB PolicyRules
         for rule in active_rules:

@@ -20,7 +20,7 @@ from app.api.v1.analytics import router as analytics_router
 from app.api.v1.approvals import approvals_router, notifications_router
 from app.api.v1.audit import router as audit_router
 from app.api.v1.auth import router as auth_router
-from app.api.v1.retailers import router as retailers_router
+from app.api.v1.retailers import products_router, router as retailers_router
 from app.api.v1.system import router as system_router
 from app.api.v1.transactions import router as transactions_router
 from app.api.v1.voice_ws import router as voice_ws_router
@@ -160,6 +160,7 @@ def create_app(
     app.include_router(system_router)
     app.include_router(auth_router)
     app.include_router(retailers_router)
+    app.include_router(products_router)
     app.include_router(transactions_router)
     app.include_router(audit_router)
     app.include_router(admin_router)

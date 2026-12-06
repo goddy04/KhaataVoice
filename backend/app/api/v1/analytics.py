@@ -115,14 +115,15 @@ def analytics_unit_economics(
 
 @router.get(
     "/cloud-telemetry",
-    summary="Automatic live GCP cloud usage (Vertex AI all-sessions telemetry + BigQuery Jobs bytes billed)",
+    summary="Automatic live GCP cloud usage & live Cloud Billing Catalog SKU pricing",
 )
 def analytics_cloud_telemetry(
     request: Request,
+    refresh: bool = Query(default=False, description="Force live refresh from Google Cloud Billing Catalog API"),
     user: User = Depends(require_permissions(Permission.ANALYTICS_READ_SUMMARY)),
 ) -> dict[str, Any]:
     persistence = getattr(request.app.state, "persistence", None)
     if persistence is None:
         raise PersistenceError("Persistence layer is unavailable")
     svc = CloudTelemetryService(persistence=persistence, settings=request.app.state.settings)
-    return svc.get_cloud_telemetry(user=user)
+    return svc.get_cloud_telemetry(user=user, force_refresh=refresh)

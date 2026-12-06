@@ -129,6 +129,11 @@ class GeminiLiveBridge:
         self._run_task: asyncio.Task[None] | None = None
         self._pending_input_transcript: list[str] = []
         self._pending_output_transcript: list[str] = []
+        self._user_utterance_counter: int = 0
+        self._in_user_speech_turn: bool = False
+        self._note_prompt_turn_seq: int | None = None
+        self._note_prompt_agent_turns: int | None = None
+        self._enforce_note_prompt: bool = True
 
     @property
     def telemetry(self) -> SessionUsageTelemetry:
@@ -136,6 +141,7 @@ class GeminiLiveBridge:
 
     def _build_grounded_prompt(self) -> str:
         assigned = []
+        recent_txns = []
         try:
             all_retailers = self._gateway._erp.list_retailers(limit=100)
             allowed_ids = set(self._actor.assigned_retailer_ids)
@@ -146,7 +152,17 @@ class GeminiLiveBridge:
             ]
         except Exception as exc:
             logger.warning("Could not prefetch assigned retailers for system prompt: %s", exc)
-        return build_system_instruction(user=self._actor, assigned_retailers=assigned)
+        try:
+            recent_txns = self._gateway._persistence.operational.list_transactions(
+                representative_id=self._actor.id, limit=12
+            )
+        except Exception as exc:
+            logger.warning("Could not prefetch recent transactions for system prompt: %s", exc)
+        return build_system_instruction(
+            user=self._actor,
+            assigned_retailers=assigned,
+            recent_transactions=recent_txns,
+        )
 
     def _persist_telemetry(self) -> None:
         try:
@@ -265,6 +281,8 @@ class GeminiLiveBridge:
                 await live_session.send_realtime_input(audio_stream_end=True)
             elif kind == "text_turn":
                 text = item["text"]
+                self._user_utterance_counter += 1
+                self._in_user_speech_turn = False
                 # Record representative text turn in session transcript
                 try:
                     ses = self._gateway.session_service.get_session(
@@ -283,12 +301,88 @@ class GeminiLiveBridge:
                     turn_complete=True,
                 )
 
+    def _check_voice_note_guard(self, tool_name: str, tool_args: dict[str, Any]) -> dict[str, Any] | None:
+        """Deterministically ensure Gemini asks the representative for an optional note before drafting."""
+        if not self._enforce_note_prompt or tool_name != "draft_or_update_transaction":
+            return None
+        raw_note = str(tool_args.get("notes") or "").strip()
+        note_declined = bool(tool_args.get("note_declined", False))
+
+        # Allow updating an existing draft that already has a saved note without re-asking
+        try:
+            ses = self._gateway.session_service.get_session(
+                session_id=self._session_id, user=self._actor
+            )
+            target_id = tool_args.get("transaction_id") or ses.current_transaction_id
+            if target_id and not tool_args.get("start_new_transaction"):
+                existing = self._gateway._persistence.operational.get_transaction(str(target_id))
+                if existing is not None and existing.notes and not raw_note:
+                    return None
+        except Exception:
+            pass
+
+        if not raw_note and not note_declined:
+            self._note_prompt_turn_seq = self._user_utterance_counter
+            self._note_prompt_agent_turns = self._telemetry.turns_completed
+            return {
+                "ok": False,
+                "error_code": "NOTE_NOT_COLLECTED",
+                "error_message": (
+                    "STOP! You have not asked the representative whether they want to add an optional note/reason yet. "
+                    "End your tool calls NOW and ask the representative directly: "
+                    "'Would you like to add any note or reason for this entry, or leave it blank?' "
+                    "Wait for their answer before calling draft_or_update_transaction again (pass their exact words in "
+                    "`notes`, OR pass `note_declined=true` ONLY if they explicitly say leave it blank / no note)."
+                ),
+                "session_state": SessionState.NEEDS_CLARIFICATION.value,
+            }
+
+        if not raw_note and note_declined and (
+            self._note_prompt_agent_turns is None
+            or self._telemetry.turns_completed <= self._note_prompt_agent_turns
+        ):
+            self._note_prompt_turn_seq = self._user_utterance_counter
+            self._note_prompt_agent_turns = self._telemetry.turns_completed
+            return {
+                "ok": False,
+                "error_code": "NOTE_NOT_COLLECTED",
+                "error_message": (
+                    "STOP! You have not asked and waited for the representative's reply yet. Speak out loud and ask whether "
+                    "they want to add an optional note/reason or leave it blank, then wait for their spoken answer!"
+                ),
+                "session_state": SessionState.NEEDS_CLARIFICATION.value,
+            }
+
+        self._note_prompt_turn_seq = None
+        self._note_prompt_agent_turns = None
+        return None
+
     async def _handle_tool_calls(self, live_session: Any, function_calls: list[Any]) -> None:
         function_responses: list[types.FunctionResponse] = []
         for fc in function_calls:
             tool_name = str(fc.name)
             tool_args = dict(fc.args or {})
             self._telemetry.tool_call_count += 1
+
+            note_guard_block = self._check_voice_note_guard(tool_name, tool_args)
+            if note_guard_block is not None:
+                await self._emit(
+                    {
+                        "type": "tool_call",
+                        "tool_call_id": getattr(fc, "id", None),
+                        "tool_name": tool_name,
+                        "arguments": tool_args,
+                        "result": note_guard_block,
+                    }
+                )
+                function_responses.append(
+                    types.FunctionResponse(
+                        id=getattr(fc, "id", None),
+                        name=tool_name,
+                        response=note_guard_block,
+                    )
+                )
+                continue
 
             # Execute STRICTLY through GovernanceAgentGateway (never direct DB/ERP)
             result = await self._gateway.execute_tool_async(
@@ -375,6 +469,9 @@ class GeminiLiveBridge:
                 # Live input speech transcription (representative Hinglish/Tanglish speech)
                 in_tr = getattr(sc, "input_transcription", None)
                 if in_tr and getattr(in_tr, "text", None):
+                    if not self._in_user_speech_turn:
+                        self._in_user_speech_turn = True
+                        self._user_utterance_counter += 1
                     self._pending_input_transcript.append(in_tr.text)
                     await self._emit(
                         {
@@ -421,6 +518,7 @@ class GeminiLiveBridge:
                             self._pending_output_transcript.append(part.text)
 
                 if getattr(sc, "turn_complete", False):
+                    self._in_user_speech_turn = False
                     in_final = self._flush_transcript("representative", self._pending_input_transcript)
                     if in_final:
                         await self._emit(

@@ -142,7 +142,19 @@ export const RetailersPage: React.FC = () => {
                     <td>
                       <StatusBadge value={r.account_status} />
                     </td>
-                    <td style={{ fontWeight: 700 }}>{formatINR(r.outstanding_balance)}</td>
+                    <td style={{ fontWeight: 700 }}>
+                      <div>{formatINR(r.outstanding_balance)}</div>
+                      {Number(r.advance_credit || 0) > 0 && (
+                        <div style={{ fontSize: "0.75rem", color: "var(--color-primary)", fontWeight: 600 }}>
+                          Advance credit: {formatINR(r.advance_credit || 0)}
+                        </div>
+                      )}
+                      {Number(r.uninvoiced_orders_total || 0) > 0 && (
+                        <div style={{ fontSize: "0.75rem", color: "#b45309", fontWeight: 600 }}>
+                          + {formatINR(r.uninvoiced_orders_total || 0)} uninvoiced orders
+                        </div>
+                      )}
+                    </td>
                     <td>{formatINR(r.credit_limit)}</td>
                     <td>
                       {Number(r.credit_overage) > 0 ? (

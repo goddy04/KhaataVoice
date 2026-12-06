@@ -30,6 +30,7 @@ from app.erp.schemas import ERPPostingResult
 from app.models.entities import (
     AgentSession,
     AuditEvent,
+    SalesOrderItem,
     Transaction,
     TransactionConfirmation,
     User,
@@ -65,9 +66,16 @@ def infer_transaction_type(
     return_amount: Decimal,
     return_type: ReturnType,
     explicit_type: TransactionType | None = None,
+    order_items: list[SalesOrderItem] | None = None,
 ) -> TransactionType:
-    """Infer or validate consistency of transaction_type against monetary fields."""
-    if cash_received > Decimal("0") and return_amount > Decimal("0"):
+    """Infer or validate consistency of transaction_type against monetary/order fields."""
+    if order_items:
+        if cash_received > Decimal("0") or return_amount > Decimal("0"):
+            raise ValueError(
+                "Sales orders must be recorded separately from cash/return collections"
+            )
+        inferred = TransactionType.SALES_ORDER
+    elif cash_received > Decimal("0") and return_amount > Decimal("0"):
         inferred = TransactionType.COMBINED_PAYMENT_AND_RETURN
     elif cash_received > Decimal("0"):
         inferred = TransactionType.CASH_PAYMENT
@@ -78,7 +86,7 @@ def infer_transaction_type(
 
     if explicit_type is not None and explicit_type != inferred:
         raise ValueError(
-            f"transaction_type '{explicit_type.value}' does not match amounts/return_type "
+            f"transaction_type '{explicit_type.value}' does not match amounts/order_items "
             f"(expected '{inferred.value}')"
         )
     return inferred
@@ -160,15 +168,48 @@ class TransactionService:
                 invalidated += 1
         return invalidated
 
+    def _resolve_order_items(
+        self, raw_items: list[dict[str, Any]] | None
+    ) -> tuple[list[SalesOrderItem], Decimal]:
+        """Resolve product IDs/SKUs/names against live Odoo catalog for authoritative prices & stock."""
+        if not raw_items:
+            return [], Decimal("0.00")
+        resolved: list[SalesOrderItem] = []
+        total = Decimal("0.00")
+        for raw in raw_items:
+            ident = raw.get("product") or raw.get("product_identifier") or raw.get("product_id")
+            if ident is None or str(ident).strip() == "":
+                raise ValueError("Each order item must specify a product identifier (ID, SKU, or name)")
+            qty = Decimal(str(raw.get("quantity", 0)))
+            if qty <= Decimal("0"):
+                raise ValueError("Each order item quantity must be greater than zero")
+            prod = self._erp.resolve_product(ident)
+            subtotal = (qty * prod.unit_price).quantize(Decimal("0.01"))
+            resolved.append(
+                SalesOrderItem(
+                    product_id=prod.id,
+                    sku=prod.sku,
+                    product_name=prod.name,
+                    quantity=qty,
+                    uom=prod.uom,
+                    unit_price=prod.unit_price,
+                    subtotal=subtotal,
+                    available_qty=prod.qty_available,
+                )
+            )
+            total += subtotal
+        return resolved, total.quantize(Decimal("0.01"))
+
     # ------------------------------------------------------------ Create Draft
     def create_draft(
         self,
         *,
         user: User,
         retailer_identifier: str,
-        cash_received: Decimal,
-        return_amount: Decimal,
-        return_type: ReturnType,
+        cash_received: Decimal = Decimal("0.00"),
+        return_amount: Decimal = Decimal("0.00"),
+        return_type: ReturnType = ReturnType.NONE,
+        order_items: list[dict[str, Any]] | None = None,
         transaction_type: TransactionType | None = None,
         currency: str = "INR",
         idempotency_key: str | None = None,
@@ -180,9 +221,11 @@ class TransactionService:
         retailer = self._erp.get_retailer(retailer_identifier)
         self._enforce_rep_retailer_scope(user, retailer.id, retailer.external_erp_id)
 
+        resolved_items, order_total = self._resolve_order_items(order_items)
         resolved_type = infer_transaction_type(
-            cash_received, return_amount, return_type, transaction_type
+            cash_received, return_amount, return_type, transaction_type, order_items=resolved_items
         )
+        clean_notes = (notes or "").strip() or None
         kwargs: dict[str, Any] = {
             "retailer_id": retailer.id,
             "representative_id": user.id,
@@ -190,10 +233,12 @@ class TransactionService:
             "cash_received": cash_received,
             "return_amount": return_amount,
             "return_type": return_type,
+            "order_items": resolved_items,
+            "order_total": order_total,
             "currency": currency,
             "transaction_status": TransactionStatus.DRAFT,
             "transaction_version": 1,
-            "notes": notes,
+            "notes": clean_notes,
         }
         if idempotency_key:
             kwargs["idempotency_key"] = idempotency_key
@@ -210,6 +255,8 @@ class TransactionService:
                 "transaction_type": saved.transaction_type.value,
                 "cash_received": str(saved.cash_received),
                 "return_amount": str(saved.return_amount),
+                "order_total": str(saved.order_total),
+                "order_item_count": len(saved.order_items),
                 "version": saved.transaction_version,
             },
         )
@@ -224,6 +271,7 @@ class TransactionService:
         cash_received: Decimal | None = None,
         return_amount: Decimal | None = None,
         return_type: ReturnType | None = None,
+        order_items: list[dict[str, Any]] | None = None,
         notes: str | None = None,
     ) -> tuple[Transaction, int]:
         """Apply a pre-commit correction: bumps version and invalidates prior confirmations."""
@@ -246,16 +294,24 @@ class TransactionService:
         if new_ret == Decimal("0"):
             new_ret_type = ReturnType.NONE
 
-        new_type = infer_transaction_type(new_cash, new_ret, new_ret_type)
+        if order_items is not None:
+            new_items, new_order_total = self._resolve_order_items(order_items)
+        else:
+            new_items, new_order_total = txn.order_items, txn.order_total
 
+        new_type = infer_transaction_type(new_cash, new_ret, new_ret_type, order_items=new_items)
+
+        clean_notes = (notes.strip() or None) if notes is not None else txn.notes
         # Validate full invariants via model construction before mutating persisted record
         validated_copy = txn.model_copy(
             update={
                 "cash_received": new_cash,
                 "return_amount": new_ret,
                 "return_type": new_ret_type,
+                "order_items": new_items,
+                "order_total": new_order_total,
                 "transaction_type": new_type,
-                "notes": notes if notes is not None else txn.notes,
+                "notes": clean_notes,
                 "transaction_version": txn.transaction_version + 1,
                 "transaction_status": TransactionStatus.DRAFT,
                 "confirmation_id": None,
@@ -561,7 +617,15 @@ class TransactionService:
         self._persistence.operational.update_transaction(txn)
 
         try:
-            if txn.cash_received > Decimal("0") and txn.return_amount > Decimal("0"):
+            if txn.transaction_type == TransactionType.SALES_ORDER and txn.order_items:
+                erp_res = self._erp.post_sales_order(
+                    retailer_identifier=txn.retailer_id,
+                    order_items=[item.model_dump(mode="json") for item in txn.order_items],
+                    idempotency_key=txn.idempotency_key,
+                    currency=txn.currency,
+                    notes=txn.notes,
+                )
+            elif txn.cash_received > Decimal("0") and txn.return_amount > Decimal("0"):
                 erp_res = self._erp.post_combined_transaction(
                     retailer_identifier=txn.retailer_id,
                     cash_amount=txn.cash_received,

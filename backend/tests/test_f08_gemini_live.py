@@ -131,7 +131,7 @@ def test_create_genai_client_defaults_to_vertexai_keyless_adc() -> None:
         create_genai_client(bad_cfg)
 
 
-def test_live_config_and_multilingual_prompt_include_vad_bargein_and_7_tools() -> None:
+def test_live_config_and_multilingual_prompt_include_vad_bargein_and_9_tools() -> None:
     cfg = Settings(_env_file=None)
     rep = User(
         name="Ravi Kumar",
@@ -147,9 +147,11 @@ def test_live_config_and_multilingual_prompt_include_vad_bargein_and_7_tools() -
     assert "Kumar Stores" in prompt
     assert "READ -> CONFIRM -> ACT" in prompt
     assert "request_committed_amendment" in prompt
+    assert "search_products" in prompt
+    assert "list_my_transactions" in prompt
 
     live_cfg = build_live_connect_config(settings=cfg, system_instruction=prompt)
-    assert len(live_cfg.tools[0].function_declarations) == 7
+    assert len(live_cfg.tools[0].function_declarations) == 9
     assert live_cfg.input_audio_transcription is not None
     assert live_cfg.output_audio_transcription is not None
     assert live_cfg.realtime_input_config.automatic_activity_detection.disabled is False
@@ -293,6 +295,36 @@ async def test_gemini_live_bridge_streams_audio_governs_tools_and_records_teleme
         assert usage["tool_call_count"] == 2
         assert usage["interruption_count"] == 1
         assert usage["measurement_type"] == "MEASURED"
+
+        # Verify deterministic voice note-prompt guard blocks skipping/cheating until agent asks & turn completes
+        blocked1 = bridge._check_voice_note_guard(
+            "draft_or_update_transaction", {"retailer_id": "KV-RET-001", "cash_received": 1000}
+        )
+        assert blocked1 is not None and blocked1["error_code"] == "NOTE_NOT_COLLECTED"
+
+        # Immediately passing note_declined=True without completing a spoken question turn is STILL blocked
+        blocked2 = bridge._check_voice_note_guard(
+            "draft_or_update_transaction",
+            {"retailer_id": "KV-RET-001", "cash_received": 1000, "note_declined": True},
+        )
+        assert blocked2 is not None and blocked2["error_code"] == "NOTE_NOT_COLLECTED"
+
+        # Once agent finishes asking (turns_completed increments), explicit decline or spoken note succeeds
+        bridge._telemetry.turns_completed += 1
+        assert (
+            bridge._check_voice_note_guard(
+                "draft_or_update_transaction",
+                {"retailer_id": "KV-RET-001", "cash_received": 1000, "note_declined": True},
+            )
+            is None
+        )
+        assert (
+            bridge._check_voice_note_guard(
+                "draft_or_update_transaction",
+                {"retailer_id": "KV-RET-001", "cash_received": 1000, "notes": "Deliver by 5 PM"},
+            )
+            is None
+        )
     finally:
         persistence.close()
 

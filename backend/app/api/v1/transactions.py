@@ -28,12 +28,18 @@ from app.services.transaction_service import TransactionService
 router = APIRouter(prefix="/api/v1/transactions", tags=["Transactions"])
 
 
+class OrderItemInput(BaseModel):
+    product: str | int = Field(..., description="Odoo product ID, SKU (e.g. KV-PROD-001), or product name")
+    quantity: Decimal = Field(..., gt=Decimal("0"))
+
+
 class TransactionDraftRequest(BaseModel):
     retailer_id: str = Field(..., min_length=1, description="Retailer code (e.g. KV-RET-001), Odoo ID, or name")
     transaction_type: TransactionType | None = None
     cash_received: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     return_amount: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     return_type: ReturnType = ReturnType.NONE
+    order_items: list[OrderItemInput] = Field(default_factory=list)
     currency: str = Field(default="INR", min_length=3, max_length=3)
     idempotency_key: str | None = Field(default=None, min_length=4, max_length=128)
     notes: str | None = Field(default=None, max_length=500)
@@ -43,6 +49,7 @@ class TransactionUpdateRequest(BaseModel):
     cash_received: Decimal | None = Field(default=None, ge=Decimal("0"))
     return_amount: Decimal | None = Field(default=None, ge=Decimal("0"))
     return_type: ReturnType | None = None
+    order_items: list[OrderItemInput] | None = None
     notes: str | None = Field(default=None, max_length=500)
 
 
@@ -115,6 +122,7 @@ def create_draft(
             cash_received=body.cash_received,
             return_amount=body.return_amount,
             return_type=body.return_type,
+            order_items=[item.model_dump() for item in body.order_items] if body.order_items else None,
             transaction_type=body.transaction_type,
             currency=body.currency,
             idempotency_key=body.idempotency_key,
@@ -143,6 +151,7 @@ def update_draft(
             cash_received=body.cash_received,
             return_amount=body.return_amount,
             return_type=body.return_type,
+            order_items=[item.model_dump() for item in body.order_items] if body.order_items is not None else None,
             notes=body.notes,
         )
         return TransactionUpdateResponse(

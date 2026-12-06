@@ -245,14 +245,16 @@ class HITLService:
             },
         )
 
+        summary_amt = (
+            f"Sales Order ₹{txn.order_total} ({len(txn.order_items)} item(s))"
+            if txn.order_items
+            else f"Cash ₹{txn.cash_received}, Return ₹{txn.return_amount}"
+        )
         self._notify(
             user_id=manager.id,
             notification_type="HITL_ESCALATED",
             title=f"Approval Needed: {ledger.retailer.name}",
-            message=(
-                f"{actor.name} escalated transaction {txn.id} "
-                f"(Cash ₹{txn.cash_received}, Return ₹{txn.return_amount}): {resolved_reason}"
-            ),
+            message=f"{actor.name} escalated transaction {txn.id} ({summary_amt}): {resolved_reason}",
             transaction_id=txn.id,
             exception_id=saved_exc.id,
         )
