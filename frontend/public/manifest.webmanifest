@@ -1,0 +1,18 @@
+{
+  "name": "KhaataVoice Field ERP",
+  "short_name": "KhaataVoice",
+  "description": "Multilingual real-time voice transaction & ledger platform for FMCG field distribution.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

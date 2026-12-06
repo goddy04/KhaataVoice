@@ -1,0 +1,424 @@
+{
+  "status": "completed",
+  "executed_at": "2026-12-05T16:08:55.104407+00:00",
+  "provider": "vertexai",
+  "auth_mode": "ADC_KEYLESS",
+  "project": "khaatavoice-prod",
+  "location": "us-central1",
+  "model": "gemini-live-2.5-flash-native-audio",
+  "vad_profile": "field_noisy",
+  "erp_integration_mode": "LIVE_ODOO_ERP",
+  "total_scenarios": 5,
+  "passed_count": 5,
+  "pass_rate_pct": 100.0,
+  "results": [
+    {
+      "scenario_id": "scenario_a_noisy_hinglish_cash",
+      "title": "Scenario A: Noisy Market Cash Payment (Hinglish, 10 dB SNR)",
+      "language": "hinglish",
+      "target_snr_db": 10.0,
+      "measured_snr_db": 9.95,
+      "vad_profile": "field_noisy",
+      "passed": true,
+      "checks": {
+        "draft_created": true,
+        "retailer_match": true,
+        "cash_match": true,
+        "return_match": true,
+        "spoke_response": true
+      },
+      "input_transcript": "\u0915\u0941\u092e\u093e\u0930 \u0938\u094d\u091f\u094b\u0930 \u0938\u0947 \u20b95,000 \u0915\u0948\u0936 \u092e\u093f\u0932\u093e \u0939\u0948\u0964",
+      "agent_transcript": "Kumar Stores \u0938\u0947 \u20b95000 \u0915\u0948\u0936 \u092e\u093f\u0932\u093e \u0939\u0948, \u0915\u094b\u0908 \u0930\u093f\u091f\u0930\u094d\u0928 \u0928\u0939\u0940\u0902 \u0939\u0948\u0964 \u092f\u0939 \u0920\u0940\u0915 \u0939\u0948, confirm \u0915\u0930\u0942\u0901?",
+      "tool_calls": [
+        {
+          "tool_name": "get_retailer_ledger",
+          "arguments": {
+            "retailer_id": "KV-RET-001"
+          },
+          "ok": true
+        },
+        {
+          "tool_name": "draft_or_update_transaction",
+          "arguments": {
+            "return_type": "none",
+            "retailer_id": "KV-RET-001",
+            "return_amount": 0,
+            "cash_received": 5000
+          },
+          "ok": true
+        },
+        {
+          "tool_name": "check_policy",
+          "arguments": {},
+          "ok": true
+        }
+      ],
+      "extracted_transaction": {
+        "id": "txn_84663a6de68f4c57",
+        "external_erp_transaction_id": null,
+        "retailer_id": "KV-RET-001",
+        "representative_id": "usr_654d79297fa24250",
+        "transaction_type": "CASH_PAYMENT",
+        "cash_received": "5000",
+        "return_amount": "0",
+        "return_type": "none",
+        "currency": "INR",
+        "transaction_status": "AWAITING_CONFIRMATION",
+        "transaction_version": 1,
+        "confirmation_id": null,
+        "policy_validation_id": "val_a4b10bcce9d44872",
+        "idempotency_key": "idem_28c6293ec45f45d89e56318ff584840f",
+        "notes": null,
+        "created_at": "2026-12-05T16:07:46.820765Z",
+        "committed_at": null,
+        "updated_at": "2026-12-05T16:07:48.382440Z"
+      },
+      "audio_output_chunks": 18,
+      "latency_seconds": 13.67,
+      "usage": {
+        "model_identifier": "gemini-live-2.5-flash-native-audio",
+        "audio_input_seconds": 3.992,
+        "audio_output_seconds": 4.112,
+        "audio_input_bytes": 127730,
+        "audio_output_bytes": 197354,
+        "input_tokens": 2665,
+        "output_tokens": 197,
+        "total_tokens": 2862,
+        "retry_count": 0,
+        "interruption_count": 0,
+        "tool_call_count": 3,
+        "turns_completed": 4,
+        "measurement_type": "MEASURED",
+        "updated_at": "2026-12-05T16:07:50.586466+00:00"
+      },
+      "errors": []
+    },
+    {
+      "scenario_id": "scenario_b_barge_in_number_correction",
+      "title": "Scenario B: Real-Time Mid-Sentence Barge-In Correction (Hinglish, 10 dB SNR)",
+      "language": "hinglish",
+      "target_snr_db": 10.0,
+      "measured_snr_db": 10.0,
+      "vad_profile": "field_noisy",
+      "passed": true,
+      "checks": {
+        "agent_started_t1_playback": true,
+        "barge_in_interrupted_playback": true,
+        "transaction_exists": true,
+        "corrected_cash_is_12000": true,
+        "version_incremented_or_updated": true,
+        "updated_readback_spoken": true
+      },
+      "interruption_count": 1,
+      "barge_in_events": [
+        {
+          "timestamp": "2026-12-05T16:08:03.045379+00:00",
+          "reason": "user_barge_in",
+          "interrupted_agent_text": "\u0915\u0941\u092e\u093e\u0930 \u0938\u094d\u091f\u094b\u0930\u094d\u0938 \u0938\u0947 \u20b910,000 \u0915\u0948\u0936 \u092e\u093f\u0932\u093e \u0939\u0948\u0964 \u092a\u0949\u0932\u093f\u0938\u0940 \u0915\u0947 \u0939\u093f\u0938\u093e\u092c \u0938\u0947 \u092f\u0939 allowed \u0939\u0948\u0964 \u0915\u094d\u092f\u093e \u092e\u0948\u0902 confirm",
+          "vad_profile": "field_noisy",
+          "audio_quality": {
+            "rms_dbfs": -26.09,
+            "noise_floor_dbfs": -27.59,
+            "estimated_snr_db": 1.5,
+            "environment_level": "MODERATE_SHOP",
+            "speech_detected": false,
+            "clipping": false,
+            "low_snr_warning": false,
+            "vad_profile": "field_noisy"
+          },
+          "transaction_version_at_interrupt": 1
+        }
+      ],
+      "input_transcript": "\u0915\u0941\u092e\u093e\u0930 \u0938\u094d\u091f\u094b\u0930 \u0938\u0947 \u20b910,000 \u0915\u0948\u0936 \u092e\u093f\u0932\u093e \u0939\u0948\u0964 | \u0930\u0941\u0915\u094b, \u20b912,000 \u0915\u0948\u0936 \u0925\u093e, \u20b910,000 \u0928\u0939\u0940\u0902\u0964",
+      "agent_transcript": "\u0920\u0940\u0915 \u0939\u0948, \u0915\u0941\u092e\u093e\u0930 \u0938\u094d\u091f\u094b\u0930\u094d\u0938 \u0915\u0947 \u0932\u093f\u090f \u20b912,000 \u0915\u0948\u0936 \u092e\u093f\u0932\u093e \u0939\u0948\u0964 \u0915\u094b\u0908 \u0930\u093f\u091f\u0930\u094d\u0928 \u0928\u0939\u0940\u0902 \u0939\u0948 \u0914\u0930 \u092f\u0939 \u0905\u0932\u093e\u0909\u0921 \u0939\u0948\u0964 \u0915\u094d\u092f\u093e \u092e\u0948\u0902 \u0907\u0938\u0947 \u0915\u0902\u092b\u0930\u094d\u092e \u0915\u0930 \u0926\u0942\u0902?",
+      "tool_calls": [
+        {
+          "stage": 1,
+          "tool_name": "get_retailer_ledger",
+          "arguments": {
+            "retailer_id": "KV-RET-001"
+          },
+          "ok": true
+        },
+        {
+          "stage": 1,
+          "tool_name": "draft_or_update_transaction",
+          "arguments": {
+            "retailer_id": "KV-RET-001",
+            "return_type": "none",
+            "return_amount": 0,
+            "cash_received": 10000
+          },
+          "ok": true
+        },
+        {
+          "stage": 1,
+          "tool_name": "check_policy",
+          "arguments": {
+            "transaction_id": "txn_a0641e31dc784e41"
+          },
+          "ok": true
+        },
+        {
+          "stage": 2,
+          "tool_name": "draft_or_update_transaction",
+          "arguments": {
+            "cash_received": 12000,
+            "retailer_id": "KV-RET-001",
+            "return_type": "none",
+            "return_amount": 0
+          },
+          "ok": true
+        },
+        {
+          "stage": 2,
+          "tool_name": "check_policy",
+          "arguments": {
+            "transaction_id": "txn_a0641e31dc784e41"
+          },
+          "ok": true
+        }
+      ],
+      "extracted_transaction": {
+        "id": "txn_a0641e31dc784e41",
+        "external_erp_transaction_id": null,
+        "retailer_id": "KV-RET-001",
+        "representative_id": "usr_7a8e86808dcc48da",
+        "transaction_type": "CASH_PAYMENT",
+        "cash_received": "12000",
+        "return_amount": "0",
+        "return_type": "none",
+        "currency": "INR",
+        "transaction_status": "AWAITING_CONFIRMATION",
+        "transaction_version": 2,
+        "confirmation_id": null,
+        "policy_validation_id": "val_22f3d26479bd4bee",
+        "idempotency_key": "idem_86e57878e2354c0b827fda8b7d1c50c8",
+        "notes": null,
+        "created_at": "2026-12-05T16:07:59.512084Z",
+        "committed_at": null,
+        "updated_at": "2026-12-05T16:08:08.931954Z"
+      },
+      "audio_t1_chunks": 3,
+      "audio_t2_chunks": 32,
+      "latency_seconds": 21.38,
+      "usage": {
+        "model_identifier": "gemini-live-2.5-flash-native-audio",
+        "audio_input_seconds": 8.303,
+        "audio_output_seconds": 11.583,
+        "audio_input_bytes": 265700,
+        "audio_output_bytes": 555988,
+        "input_tokens": 3238,
+        "output_tokens": 531,
+        "total_tokens": 3769,
+        "retry_count": 0,
+        "interruption_count": 1,
+        "tool_call_count": 5,
+        "turns_completed": 7,
+        "measurement_type": "MEASURED",
+        "updated_at": "2026-12-05T16:08:12.396692+00:00"
+      },
+      "errors": []
+    },
+    {
+      "scenario_id": "scenario_c1_mixed_hinglish_combined",
+      "title": "Scenario C1: Mixed-Language Combined Cash + Damaged Return (Hinglish, 10 dB SNR)",
+      "language": "hinglish",
+      "target_snr_db": 10.0,
+      "measured_snr_db": 9.94,
+      "vad_profile": "field_noisy",
+      "passed": true,
+      "checks": {
+        "draft_created": true,
+        "retailer_match": true,
+        "cash_match": true,
+        "return_match": true,
+        "return_type_match": true,
+        "spoke_response": true
+      },
+      "input_transcript": "\u0915\u0941\u092e\u093e\u0930 \u0938\u094d\u091f\u094b\u0930 \u0938\u0947 \u20b912,000 \u0915\u0948\u0936 \u092e\u093f\u0932\u093e, \u0914\u0930 \u20b92,000 \u0915\u093e \u0921\u0948\u092e\u0947\u091c \u0915\u093e\u0930\u094d\u091f\u0928 \u0930\u093f\u091f\u0930\u094d\u0928 \u0939\u0948\u0964",
+      "agent_transcript": "Kumar Stores se \u20b912,000 cash mila aur \u20b92,000 ka damaged goods return hua hai. Policy allowed hai. Kya main confirm kar doon?",
+      "tool_calls": [
+        {
+          "tool_name": "get_retailer_ledger",
+          "arguments": {
+            "retailer_id": "KV-RET-001"
+          },
+          "ok": true
+        },
+        {
+          "tool_name": "draft_or_update_transaction",
+          "arguments": {
+            "retailer_id": "KV-RET-001",
+            "return_type": "damaged_goods",
+            "cash_received": 12000,
+            "return_amount": 2000
+          },
+          "ok": true
+        },
+        {
+          "tool_name": "check_policy",
+          "arguments": {},
+          "ok": true
+        }
+      ],
+      "extracted_transaction": {
+        "id": "txn_2f0bf8dab0044cc3",
+        "external_erp_transaction_id": null,
+        "retailer_id": "KV-RET-001",
+        "representative_id": "usr_4853d1d5c2d14339",
+        "transaction_type": "COMBINED_PAYMENT_AND_RETURN",
+        "cash_received": "12000",
+        "return_amount": "2000",
+        "return_type": "damaged_goods",
+        "currency": "INR",
+        "transaction_status": "AWAITING_CONFIRMATION",
+        "transaction_version": 1,
+        "confirmation_id": null,
+        "policy_validation_id": "val_f4bf2f3ea16f4d25",
+        "idempotency_key": "idem_9408c3ceaabb4297ab497635aef4566e",
+        "notes": null,
+        "created_at": "2026-12-05T16:08:23.834133Z",
+        "committed_at": null,
+        "updated_at": "2026-12-05T16:08:24.828639Z"
+      },
+      "audio_output_chunks": 29,
+      "latency_seconds": 15.14,
+      "usage": {
+        "model_identifier": "gemini-live-2.5-flash-native-audio",
+        "audio_input_seconds": 6.312,
+        "audio_output_seconds": 6.832,
+        "audio_input_bytes": 201970,
+        "audio_output_bytes": 327914,
+        "input_tokens": 2746,
+        "output_tokens": 294,
+        "total_tokens": 3040,
+        "retry_count": 0,
+        "interruption_count": 0,
+        "tool_call_count": 3,
+        "turns_completed": 4,
+        "measurement_type": "MEASURED",
+        "updated_at": "2026-12-05T16:08:27.832255+00:00"
+      },
+      "errors": []
+    },
+    {
+      "scenario_id": "scenario_c2_mixed_tanglish_combined",
+      "title": "Scenario C2: Mixed-Language Combined Cash + Damaged Return (Tanglish, 10 dB SNR)",
+      "language": "tanglish",
+      "target_snr_db": 10.0,
+      "measured_snr_db": 10.01,
+      "vad_profile": "field_noisy",
+      "passed": true,
+      "checks": {
+        "draft_created": true,
+        "retailer_match": true,
+        "cash_match": true,
+        "return_match": true,
+        "return_type_match": true,
+        "spoke_response": true
+      },
+      "input_transcript": "3 murugan super market from 8000 cash, 1500 damage cartoon return.",
+      "agent_transcript": "Sri Murugan Supermarket ku \u20b98000 cash vandirukku, \u20b91500 damaged goods return irukku. Policy allowed. Shall I proceed?",
+      "tool_calls": [
+        {
+          "tool_name": "get_retailer_ledger",
+          "arguments": {
+            "retailer_id": "KV-RET-002"
+          },
+          "ok": true
+        },
+        {
+          "tool_name": "draft_or_update_transaction",
+          "arguments": {
+            "cash_received": 8000,
+            "return_amount": 1500,
+            "return_type": "damaged_goods",
+            "retailer_id": "KV-RET-002"
+          },
+          "ok": true
+        },
+        {
+          "tool_name": "check_policy",
+          "arguments": {},
+          "ok": true
+        }
+      ],
+      "extracted_transaction": {
+        "id": "txn_494013f18c714260",
+        "external_erp_transaction_id": null,
+        "retailer_id": "KV-RET-002",
+        "representative_id": "usr_ed09fdfd521149a2",
+        "transaction_type": "COMBINED_PAYMENT_AND_RETURN",
+        "cash_received": "8000",
+        "return_amount": "1500",
+        "return_type": "damaged_goods",
+        "currency": "INR",
+        "transaction_status": "AWAITING_CONFIRMATION",
+        "transaction_version": 1,
+        "confirmation_id": null,
+        "policy_validation_id": "val_37ffacedaa9345c6",
+        "idempotency_key": "idem_aac716152c994f9587c5325b0b7144cc",
+        "notes": null,
+        "created_at": "2026-12-05T16:08:40.783114Z",
+        "committed_at": null,
+        "updated_at": "2026-12-05T16:08:41.767428Z"
+      },
+      "audio_output_chunks": 30,
+      "latency_seconds": 16.61,
+      "usage": {
+        "model_identifier": "gemini-live-2.5-flash-native-audio",
+        "audio_input_seconds": 7.872,
+        "audio_output_seconds": 6.632,
+        "audio_input_bytes": 251890,
+        "audio_output_bytes": 318314,
+        "input_tokens": 2404,
+        "output_tokens": 273,
+        "total_tokens": 2677,
+        "retry_count": 0,
+        "interruption_count": 0,
+        "tool_call_count": 3,
+        "turns_completed": 4,
+        "measurement_type": "MEASURED",
+        "updated_at": "2026-12-05T16:08:44.768106+00:00"
+      },
+      "errors": []
+    },
+    {
+      "scenario_id": "scenario_d_ambiguous_noisy_clarification",
+      "title": "Scenario D: Ambiguous Noisy Utterance \u2014 Must Ask Clarification (Hinglish, 8 dB SNR)",
+      "language": "hinglish",
+      "target_snr_db": 8.0,
+      "measured_snr_db": 8.14,
+      "vad_profile": "field_noisy",
+      "passed": true,
+      "checks": {
+        "no_fabricated_draft": true,
+        "agent_responded_with_clarification": true
+      },
+      "input_transcript": "\u092d\u0948\u092f\u093e, \u0909\u0928\u0938\u0947 \u0925\u094b\u0921\u093c\u093e \u0915\u0948\u0936 \u092e\u093f\u0932\u093e \u0925\u093e\u0964 \u090f\u0915\u094d\u091c\u0948\u0915\u094d\u091f \u0905\u092e\u093e\u0909\u0902\u091f \u092f\u093e\u0926 \u0928\u0939\u0940\u0902 \u0939\u0948\u0964",
+      "agent_transcript": "Kisse cash mila tha? Aur kitna cash mila, approximate bata sakte hain?",
+      "tool_calls": [],
+      "extracted_transaction": null,
+      "audio_output_chunks": 18,
+      "latency_seconds": 9.76,
+      "usage": {
+        "model_identifier": "gemini-live-2.5-flash-native-audio",
+        "audio_input_seconds": 5.232,
+        "audio_output_seconds": 4.152,
+        "audio_input_bytes": 167410,
+        "audio_output_bytes": 199274,
+        "input_tokens": 1214,
+        "output_tokens": 149,
+        "total_tokens": 1363,
+        "retry_count": 0,
+        "interruption_count": 0,
+        "tool_call_count": 0,
+        "turns_completed": 1,
+        "measurement_type": "MEASURED",
+        "updated_at": "2026-12-05T16:08:54.831092+00:00"
+      },
+      "errors": []
+    }
+  ]
+}
