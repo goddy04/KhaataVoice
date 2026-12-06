@@ -221,7 +221,12 @@ export const api = {
     },
     detail: (exceptionId: string) =>
       apiRequest<ApprovalDetailResponse>(`/api/v1/approvals/${encodeURIComponent(exceptionId)}`),
-    escalate: (body: { transaction_id: string; policy_violation?: string; reason?: string }) =>
+    escalate: (body: {
+      transaction_id: string;
+      confirmation_id?: string;
+      policy_violation?: string;
+      reason?: string;
+    }) =>
       apiRequest<HITLException>("/api/v1/approvals/escalate", {
         method: "POST",
         body: JSON.stringify(body),

@@ -226,7 +226,7 @@ async def test_hitl_approve_with_explicit_auto_commit(tmp_path: Path) -> None:
             rep_h = await _login(client, "rep@dist.in")
             mgr_h = await _login(client, "mgr@dist.in")
 
-            # Draft ₹2,000 damaged return (exceeds ₹1,500 cap) -> validate -> escalate BEFORE confirm
+            # Draft ₹2,000 damaged return (exceeds ₹1,500 cap) -> validate
             txn_id = (
                 await client.post(
                     "/api/v1/transactions/draft",
@@ -239,11 +239,32 @@ async def test_hitl_approve_with_explicit_auto_commit(tmp_path: Path) -> None:
                 )
             ).json()["id"]
             await client.post(f"/api/v1/transactions/{txn_id}/validate", headers=rep_h)
+
+            # Escalating BEFORE rep confirmation MUST fail -> 409 CONFIRMATION_REQUIRED
+            r_unconf_esc = await client.post(
+                "/api/v1/approvals/escalate", headers=rep_h, json={"transaction_id": txn_id}
+            )
+            assert r_unconf_esc.status_code == 409
+            assert r_unconf_esc.json()["error"]["code"] == "CONFIRMATION_REQUIRED"
+
+            # Rep confirms v1 -> escalate succeeds
+            await client.post(
+                f"/api/v1/transactions/{txn_id}/confirm",
+                headers=rep_h,
+                json={"confirmation_text": "₹2,000 damaged return for Kumar Stores", "expected_version": 1},
+            )
             exc_id = (
                 await client.post("/api/v1/approvals/escalate", headers=rep_h, json={"transaction_id": txn_id})
             ).json()["id"]
 
-            # Manager auto_commit=True WITHOUT rep confirmation MUST fail -> 409 CONFIRMATION_REQUIRED
+            # Rep edits draft to v2 (invalidating v1 confirmation): manager auto_commit=True MUST fail -> 409 CONFIRMATION_REQUIRED
+            await client.patch(
+                f"/api/v1/transactions/{txn_id}",
+                headers=rep_h,
+                json={"return_amount": "2000.00", "return_type": "damaged_goods", "notes": "Updated carton note"},
+            )
+            await client.post(f"/api/v1/transactions/{txn_id}/validate", headers=rep_h)
+
             r_no_conf = await client.post(
                 f"/api/v1/approvals/{exc_id}/approve",
                 headers=mgr_h,
@@ -252,11 +273,11 @@ async def test_hitl_approve_with_explicit_auto_commit(tmp_path: Path) -> None:
             assert r_no_conf.status_code == 409
             assert r_no_conf.json()["error"]["code"] == "CONFIRMATION_REQUIRED"
 
-            # Rep confirms -> Manager approves with explicit auto_commit=True -> commits to Odoo!
+            # Rep confirms v2 -> Manager approves with explicit auto_commit=True -> commits to Odoo!
             await client.post(
                 f"/api/v1/transactions/{txn_id}/confirm",
                 headers=rep_h,
-                json={"confirmation_text": "₹2,000 damaged return for Kumar Stores"},
+                json={"confirmation_text": "₹2,000 damaged return for Kumar Stores v2", "expected_version": 2},
             )
             r_auto = await client.post(
                 f"/api/v1/approvals/{exc_id}/approve",

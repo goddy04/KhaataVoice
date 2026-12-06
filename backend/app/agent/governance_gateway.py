@@ -243,12 +243,8 @@ class GovernanceAgentGateway:
 
         next_state = (
             SessionState.AWAITING_CONFIRMATION
-            if validation.decision == "ALLOWED"
-            else (
-                SessionState.AWAITING_MANAGER_APPROVAL
-                if validation.decision == "REQUIRES_APPROVAL"
-                else SessionState.FAILED
-            )
+            if validation.decision in ("ALLOWED", "REQUIRES_APPROVAL")
+            else SessionState.FAILED
         )
         session.current_transaction_id = txn.id
         session = self._sessions.transition_state(
@@ -285,6 +281,7 @@ class GovernanceAgentGateway:
         )
         return session, {
             "confirmation": conf.model_dump(mode="json"),
+            "transaction": txn.model_dump(mode="json"),
             "transaction_status": txn.transaction_status.value,
             "transaction_version": txn.transaction_version,
         }
@@ -339,6 +336,7 @@ class GovernanceAgentGateway:
         exc = self._hitl.escalate_hitl(
             transaction_id=txn_id,
             actor=actor,
+            confirmation_id=args.confirmation_id,
             policy_violation=args.policy_violation,
             reason=args.reason,
             actor_type=ActorType.AGENT,

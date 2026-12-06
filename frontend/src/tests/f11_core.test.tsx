@@ -282,4 +282,106 @@ describe("F11 Frontend Core Shell, Auth, Retailers & Transaction Review", () => 
     expect(screen.queryByRole("button", { name: /edit before commit/i })).not.toBeInTheDocument();
     expect(screen.getAllByText("PAY:99").length).toBeGreaterThanOrEqual(1);
   });
+
+  it("requires rep confirmation before allowing HITL manager escalation on TransactionReviewPage", async () => {
+    localStorage.setItem("khaatavoice_access_token", "valid-token");
+    let escalatedPayload: Record<string, unknown> | null = null;
+    let currentTxn = {
+      id: "txn_hitl_gate",
+      external_erp_transaction_id: null as string | null,
+      retailer_id: "KV-RET-001",
+      representative_id: "usr_rep_1",
+      transaction_type: "DAMAGED_GOODS_RETURN",
+      cash_received: "0.00",
+      return_amount: "2000.00",
+      return_type: "damaged_goods",
+      currency: "INR",
+      transaction_status: "AWAITING_MANAGER_APPROVAL",
+      transaction_version: 1,
+      confirmation_id: null as string | null,
+      policy_validation_id: "val_hitl_1",
+      idempotency_key: "idem_hitl_gate",
+      notes: null,
+      created_at: "2026-12-06T10:00:00Z",
+      committed_at: null as string | null,
+      updated_at: "2026-12-06T10:01:00Z",
+    };
+    let confirmations: unknown[] = [];
+
+    const ledgerSnap = {
+      retailer: SAMPLE_RETAILERS.retailers[0],
+      outstanding_balance: "6500.00",
+      credit_limit: "50000.00",
+      available_credit: "43500.00",
+      credit_overage: "0.00",
+      credit_utilization_pct: 13.0,
+      account_status: "ACTIVE",
+      currency: "INR",
+      seed_policy: { use_partner_credit_limit: true, credit_limit: "50000.00", trust_level: "normal", source: "ODOO_LIVE" },
+      recent_invoices: [],
+      recent_payments: [],
+      recent_returns: [],
+      recent_transactions: [],
+      integration_mode: "LIVE_ODOO_ERP",
+      retrieved_at: "2026-12-06T10:02:00Z",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || "GET";
+        if (url.endsWith("/api/v1/system/status")) return mockJsonResponse(SYSTEM_STATUS);
+        if (url.endsWith("/api/v1/auth/me")) return mockJsonResponse(REP_USER);
+        if (url.endsWith("/api/v1/notifications")) return mockJsonResponse({ count: 0, unread_count: 0, notifications: [] });
+        if (url.endsWith("/api/v1/retailers/KV-RET-001/ledger")) return mockJsonResponse(ledgerSnap);
+        if (url.endsWith("/api/v1/transactions/txn_hitl_gate") && method === "GET") {
+          return mockJsonResponse({ transaction: currentTxn, confirmations });
+        }
+        if (url.endsWith("/api/v1/transactions/txn_hitl_gate/confirm") && method === "POST") {
+          const conf = {
+            id: "cnf_hitl_1",
+            transaction_id: "txn_hitl_gate",
+            transaction_version: 1,
+            confirmation_text: "Confirmed Kumar Stores return ₹2000",
+            confirmation_status: "CONFIRMED",
+            confirmed_by: "usr_rep_1",
+            confirmed_at: "2026-12-06T10:03:00Z",
+            created_at: "2026-12-06T10:03:00Z",
+          };
+          currentTxn = { ...currentTxn, confirmation_id: conf.id };
+          confirmations = [conf];
+          return mockJsonResponse({ transaction: currentTxn, confirmation: conf });
+        }
+        if (url.endsWith("/api/v1/approvals/escalate") && method === "POST") {
+          escalatedPayload = JSON.parse(String(init?.body || "{}"));
+          return mockJsonResponse({ id: "exc_hitl_1", approval_status: "PENDING" }, 201);
+        }
+        return mockJsonResponse({});
+      })
+    );
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/transactions/txn_hitl_gate"]}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const escalateBtn = await screen.findByRole("button", { name: /escalate for manager approval/i });
+    expect(escalateBtn).toBeDisabled();
+    expect(screen.getByText(/confirm version v1 above before escalating/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /confirm version v1/i }));
+    await waitFor(() => expect(escalateBtn).toBeEnabled());
+
+    await user.click(escalateBtn);
+    await waitFor(() => expect(screen.getByText(/escalated to sales manager \(exc_hitl_1\)/i)).toBeInTheDocument());
+    expect(escalatedPayload).toMatchObject({
+      transaction_id: "txn_hitl_gate",
+      confirmation_id: "cnf_hitl_1",
+    });
+  });
 });

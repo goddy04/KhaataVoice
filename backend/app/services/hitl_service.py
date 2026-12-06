@@ -131,6 +131,7 @@ class HITLService:
         *,
         transaction_id: str,
         actor: User,
+        confirmation_id: str | None = None,
         policy_violation: str | None = None,
         reason: str | None = None,
         assigned_manager_id: str | None = None,
@@ -147,6 +148,22 @@ class HITLService:
             raise InvalidStateTransitionError(
                 f"Cannot escalate transaction in '{txn.transaction_status.value}' status"
             )
+
+        # Require active version-matched representative confirmation prior to manager escalation
+        resolved_conf_id = confirmation_id or txn.confirmation_id or ""
+        txn_svc = TransactionService(
+            persistence=self._persistence,
+            erp=self._erp,
+            settings=self._settings,
+            audit_service=self._audit,
+            policy_engine=self._policy_engine,
+        )
+        verified_conf = txn_svc.verify_active_confirmation(
+            txn=txn,
+            user=actor,
+            confirmation_id=resolved_conf_id,
+            action_label="escalate a transaction for manager approval",
+        )
 
         # Idempotent guard: return existing PENDING exception for this transaction if already open
         existing_pending = [
@@ -213,6 +230,8 @@ class HITLService:
             request_metadata={
                 "policy_id": resolved_policy_id,
                 "assigned_manager_id": manager.id,
+                "confirmation_id": verified_conf.id,
+                "transaction_version": txn.transaction_version,
             },
             response_metadata={
                 "exception_id": saved_exc.id,

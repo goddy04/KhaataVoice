@@ -402,15 +402,16 @@ class TransactionService:
         return updated, saved_conf
 
     # ------------------------------------------ Commit to Live Odoo ERP (Guarded)
-    def _verify_confirmation_for_commit(
+    def verify_active_confirmation(
         self,
         *,
         txn: Transaction,
         user: User,
         confirmation_id: str,
+        action_label: str = "commit a transaction",
     ) -> TransactionConfirmation:
         if not confirmation_id:
-            raise ConfirmationRequiredError("confirmation_id is required to commit a transaction")
+            raise ConfirmationRequiredError(f"confirmation_id is required to {action_label}")
 
         conf = self._persistence.operational.get_confirmation(confirmation_id)
         if conf is None:
@@ -451,6 +452,20 @@ class TransactionService:
             )
 
         return conf
+
+    def _verify_confirmation_for_commit(
+        self,
+        *,
+        txn: Transaction,
+        user: User,
+        confirmation_id: str,
+    ) -> TransactionConfirmation:
+        return self.verify_active_confirmation(
+            txn=txn,
+            user=user,
+            confirmation_id=confirmation_id,
+            action_label="commit a transaction",
+        )
 
     def commit_transaction(
         self,

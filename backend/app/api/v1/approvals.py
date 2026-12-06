@@ -35,6 +35,7 @@ notifications_router = APIRouter(prefix="/api/v1/notifications", tags=["Notifica
 
 class EscalateHITLRequest(BaseModel):
     transaction_id: str = Field(..., min_length=1)
+    confirmation_id: str | None = Field(default=None, min_length=1)
     policy_violation: str | None = Field(default=None, max_length=150)
     reason: str | None = Field(default=None, max_length=1000)
     assigned_manager_id: str | None = None
@@ -106,6 +107,7 @@ def escalate_transaction(
     return svc.escalate_hitl(
         transaction_id=body.transaction_id,
         actor=user,
+        confirmation_id=body.confirmation_id,
         policy_violation=body.policy_violation,
         reason=body.reason,
         assigned_manager_id=body.assigned_manager_id,

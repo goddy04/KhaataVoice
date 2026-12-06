@@ -288,7 +288,7 @@ async def test_gateway_barge_in_correction_and_hitl_escalation(tmp_path: Path) -
             )
             assert r_stale.status_code == 409
 
-            # --- Part B: Policy Violation -> escalate_hitl ---
+            # --- Part B: Policy Violation -> Speaker Confirms -> escalate_hitl ---
             ses2 = (await client.post("/api/v1/agent/sessions", headers=rep_h, json={})).json()["id"]
             await client.post(
                 f"/api/v1/agent/sessions/{ses2}/events",
@@ -305,6 +305,36 @@ async def test_gateway_barge_in_correction_and_hitl_escalation(tmp_path: Path) -
                 json={"event_type": "TOOL_CALL", "tool_name": "check_policy", "arguments": {}},
             )
             assert r_pol.json()["tool_result"]["data"]["decision"] == "REQUIRES_APPROVAL"
+            assert r_pol.json()["session"]["session_status"] == "AWAITING_CONFIRMATION"
+
+            # Escalating BEFORE explicit confirmation must fail -> 409 CONFIRMATION_REQUIRED
+            r_unconf = await client.post(
+                f"/api/v1/agent/sessions/{ses2}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "escalate_hitl",
+                    "arguments": {"reason": "Lakshmi Traders over Odoo credit limit"},
+                },
+            )
+            assert r_unconf.status_code == 409
+            assert r_unconf.json()["error"]["code"] == "CONFIRMATION_REQUIRED"
+
+            # Speaker explicitly confirms while agent asks -> record_confirmation -> escalate_hitl succeeds
+            r_conf_esc = await client.post(
+                f"/api/v1/agent/sessions/{ses2}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "record_confirmation",
+                    "arguments": {
+                        "confirmation_text": "₹500 cash for Lakshmi Traders (escalate for manager approval)",
+                        "expected_version": 1,
+                    },
+                },
+            )
+            assert r_conf_esc.status_code == 200
+            esc_conf_id = r_conf_esc.json()["tool_result"]["data"]["confirmation"]["id"]
 
             r_esc = await client.post(
                 f"/api/v1/agent/sessions/{ses2}/events",
@@ -312,7 +342,10 @@ async def test_gateway_barge_in_correction_and_hitl_escalation(tmp_path: Path) -
                 json={
                     "event_type": "TOOL_CALL",
                     "tool_name": "escalate_hitl",
-                    "arguments": {"reason": "Lakshmi Traders over Odoo credit limit"},
+                    "arguments": {
+                        "confirmation_id": esc_conf_id,
+                        "reason": "Lakshmi Traders over Odoo credit limit",
+                    },
                 },
             )
             assert r_esc.status_code == 200

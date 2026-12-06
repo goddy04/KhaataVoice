@@ -199,12 +199,17 @@ export const TransactionReviewPage: React.FC = () => {
 
   const handleEscalate = async () => {
     if (!txn) return;
+    if (!activeConfirmation) {
+      setError(`Confirm Version v${txn.transaction_version} before escalating to a Sales Manager.`);
+      return;
+    }
     setBusyAction("escalate");
     setError(null);
     setSuccessMsg(null);
     try {
       const exc = await api.approvals.escalate({
         transaction_id: txn.id,
+        confirmation_id: activeConfirmation.id,
         policy_violation: validation?.violated_policies[0]?.policy_id,
         reason: escalationReason.trim() || validation?.explanation || "Requires Sales Manager approval",
       });
@@ -548,6 +553,11 @@ export const TransactionReviewPage: React.FC = () => {
                     <AlertTriangle size={17} />
                     Policy Exception — Escalate to Sales Manager (HITL)
                   </div>
+                  {!activeConfirmation && (
+                    <div style={{ fontSize: "0.85rem", color: "#92400e" }}>
+                      Confirm Version v{txn.transaction_version} above before escalating to Sales Manager.
+                    </div>
+                  )}
                   <input
                     type="text"
                     aria-label="Escalation reason"
@@ -561,7 +571,12 @@ export const TransactionReviewPage: React.FC = () => {
                       type="button"
                       className="btn btn-warning btn-sm"
                       onClick={handleEscalate}
-                      disabled={busyAction !== null}
+                      disabled={busyAction !== null || !activeConfirmation}
+                      title={
+                        !activeConfirmation
+                          ? `Record an active confirmation for v${txn.transaction_version} before escalating`
+                          : undefined
+                      }
                     >
                       {busyAction === "escalate" ? "Escalating..." : "Escalate for Manager Approval"}
                     </button>

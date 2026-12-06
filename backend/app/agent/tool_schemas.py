@@ -80,6 +80,11 @@ class EscalateHITLArgs(ToolArgsBase):
         default=None,
         description="Transaction ID to escalate (defaults to active session transaction).",
     )
+    confirmation_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Confirmation ID returned by record_confirmation() for the exact current version.",
+    )
     policy_violation: str | None = Field(default=None, max_length=150)
     reason: str | None = Field(default=None, max_length=1000)
 
@@ -232,7 +237,8 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
             "name": "escalate_hitl",
             "description": (
                 "Escalate a transaction that received REQUIRES_APPROVAL from check_policy() to an "
-                "authorized Sales Manager for Human-in-the-Loop approval."
+                "authorized Sales Manager for Human-in-the-Loop approval. MUST ONLY be called AFTER "
+                "receiving explicit spoken confirmation from the representative and calling record_confirmation()."
             ),
             "parameters": {
                 "type": "OBJECT",
@@ -240,6 +246,10 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
                     "transaction_id": {
                         "type": "STRING",
                         "description": "Optional transaction ID (defaults to active session transaction).",
+                    },
+                    "confirmation_id": {
+                        "type": "STRING",
+                        "description": "Confirmation ID returned by record_confirmation() for the current version.",
                     },
                     "policy_violation": {
                         "type": "STRING",
