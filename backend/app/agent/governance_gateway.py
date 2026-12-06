@@ -29,6 +29,7 @@ from app.agent.tool_schemas import (
     DraftOrUpdateTransactionArgs,
     EscalateHITLArgs,
     GetRetailerLedgerArgs,
+    ListMyTransactionsArgs,
     RecordConfirmationArgs,
     RequestCommittedAmendmentArgs,
     SearchProductsArgs,
@@ -171,16 +172,90 @@ class GovernanceAgentGateway:
             "products": [p.model_dump(mode="json") for p in products],
         }
 
+    def _handle_list_my_transactions(
+        self, session: AgentSession, actor: User, args: ListMyTransactionsArgs
+    ) -> tuple[AgentSession, dict[str, Any]]:
+        txns = self._persistence.operational.list_transactions(
+            representative_id=actor.id,
+            retailer_id=args.retailer_id,
+            limit=args.limit,
+        )
+        if args.pending_only:
+            txns = [
+                t
+                for t in txns
+                if t.transaction_status
+                not in {
+                    TransactionStatus.COMPLETED,
+                    TransactionStatus.CANCELLED,
+                    TransactionStatus.FAILED,
+                    TransactionStatus.REJECTED,
+                }
+            ]
+
+        resumed_payload: dict[str, Any] | None = None
+        resumed_confirmation: dict[str, Any] | None = None
+        if args.resume_transaction_id:
+            target = self._persistence.operational.get_transaction(args.resume_transaction_id)
+            if target is None:
+                raise InvalidStateTransitionError(
+                    f"Transaction '{args.resume_transaction_id}' was not found"
+                )
+            if target.representative_id != actor.id:
+                raise AuthorizationError(
+                    "Cannot resume another representative's transaction"
+                )
+            session.current_transaction_id = target.id
+            session.retailer_id = target.retailer_id
+            resumed_payload = target.model_dump(mode="json")
+            if target.confirmation_id:
+                conf = self._persistence.operational.get_confirmation(target.confirmation_id)
+                if conf is not None:
+                    resumed_confirmation = conf.model_dump(mode="json")
+            next_state = (
+                SessionState.AWAITING_CONFIRMATION
+                if target.transaction_status == TransactionStatus.AWAITING_CONFIRMATION
+                else (
+                    SessionState.AWAITING_MANAGER_APPROVAL
+                    if target.transaction_status == TransactionStatus.AWAITING_MANAGER_APPROVAL
+                    else SessionState.PROCESSING
+                )
+            )
+            session = self._sessions.transition_state(
+                session=session,
+                new_state=next_state,
+                metadata_updates={
+                    "resumed_transaction_id": target.id,
+                    "transaction_version": target.transaction_version,
+                    "confirmation_id": target.confirmation_id,
+                },
+            )
+        else:
+            session = self._sessions.transition_state(
+                session=session,
+                new_state=SessionState.PROCESSING,
+            )
+
+        return session, {
+            "count": len(txns),
+            "transactions": [t.model_dump(mode="json") for t in txns],
+            "resumed_transaction": resumed_payload,
+            "resumed_confirmation": resumed_confirmation,
+        }
+
     def _handle_draft_or_update_transaction(
         self, session: AgentSession, actor: User, args: DraftOrUpdateTransactionArgs
     ) -> tuple[AgentSession, dict[str, Any]]:
         session = self._sessions.transition_state(session=session, new_state=SessionState.PROCESSING)
 
+        target_txn_id = args.transaction_id or session.current_transaction_id
         existing_txn = (
-            self._persistence.operational.get_transaction(session.current_transaction_id)
-            if session.current_transaction_id
+            self._persistence.operational.get_transaction(target_txn_id)
+            if target_txn_id
             else None
         )
+        if args.transaction_id and existing_txn is not None and existing_txn.representative_id != actor.id:
+            raise AuthorizationError("Cannot modify another representative's transaction")
         # Hard guard: NEVER silently append a second payment when the active transaction is already COMPLETED!
         if (
             existing_txn is not None
@@ -297,6 +372,7 @@ class GovernanceAgentGateway:
             )
         )
         session.current_transaction_id = txn.id
+        session.retailer_id = txn.retailer_id
         session = self._sessions.transition_state(
             session=session,
             new_state=next_state,
@@ -305,7 +381,9 @@ class GovernanceAgentGateway:
                 "validation_result": validation.model_dump(mode="json"),
             },
         )
-        return session, validation.model_dump(mode="json")
+        out = validation.model_dump(mode="json")
+        out["transaction"] = txn.model_dump(mode="json")
+        return session, out
 
     def _handle_record_confirmation(
         self, session: AgentSession, actor: User, args: RecordConfirmationArgs
@@ -320,6 +398,8 @@ class GovernanceAgentGateway:
             confirmation_text=args.confirmation_text,
             expected_version=args.expected_version,
         )
+        session.current_transaction_id = txn.id
+        session.retailer_id = txn.retailer_id
         session = self._sessions.transition_state(
             session=session,
             new_state=SessionState.PROCESSING,
@@ -331,6 +411,7 @@ class GovernanceAgentGateway:
         )
         return session, {
             "confirmation": conf.model_dump(mode="json"),
+            "transaction": txn.model_dump(mode="json"),
             "transaction_status": txn.transaction_status.value,
             "transaction_version": txn.transaction_version,
         }
@@ -361,6 +442,8 @@ class GovernanceAgentGateway:
             )
             raise
 
+        session.current_transaction_id = txn.id
+        session.retailer_id = txn.retailer_id
         session = self._sessions.transition_state(
             session=session,
             new_state=SessionState.COMPLETED,
@@ -436,6 +519,8 @@ class GovernanceAgentGateway:
             return self._handle_get_retailer_ledger(session, actor, parsed_args)
         if tool_name == "search_products":
             return self._handle_search_products(session, actor, parsed_args)
+        if tool_name == "list_my_transactions":
+            return self._handle_list_my_transactions(session, actor, parsed_args)
         if tool_name == "draft_or_update_transaction":
             return self._handle_draft_or_update_transaction(session, actor, parsed_args)
         if tool_name == "check_policy":

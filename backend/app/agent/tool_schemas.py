@@ -43,7 +43,30 @@ class OrderItemArg(ToolArgsBase):
     quantity: Decimal = Field(..., gt=Decimal("0"))
 
 
+class ListMyTransactionsArgs(ToolArgsBase):
+    retailer_id: str | None = Field(
+        default=None,
+        max_length=150,
+        description="Optional retailer code (e.g. KV-RET-001) to filter transactions.",
+    )
+    pending_only: bool = Field(
+        default=False,
+        description="Set true to return only uncommitted/pending drafts, confirmed orders, or HITL items.",
+    )
+    resume_transaction_id: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional transaction ID (e.g. txn_...) to re-attach as the active transaction in this session.",
+    )
+    limit: int = Field(default=10, ge=1, le=25)
+
+
 class DraftOrUpdateTransactionArgs(ToolArgsBase):
+    transaction_id: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional existing uncommitted transaction ID to resume and update instead of creating a new draft.",
+    )
     retailer_id: str | None = Field(
         default=None,
         max_length=150,
@@ -60,7 +83,11 @@ class DraftOrUpdateTransactionArgs(ToolArgsBase):
     notes: str | None = Field(
         default=None,
         max_length=500,
-        description="Concise human-readable reason or context for this transaction (persisted in KhaataVoice and Odoo Memo/Credit Note).",
+        description="Optional note/reason explicitly spoken by the representative (persisted in KhaataVoice and Odoo).",
+    )
+    note_declined: bool = Field(
+        default=False,
+        description="Set true ONLY after the representative explicitly says they want no note / leave it blank.",
     )
     start_new_transaction: bool = Field(
         default=False,
@@ -130,6 +157,7 @@ class RequestCommittedAmendmentArgs(ToolArgsBase):
 ALLOWED_TOOL_SCHEMAS: dict[str, type[ToolArgsBase]] = {
     "get_retailer_ledger": GetRetailerLedgerArgs,
     "search_products": SearchProductsArgs,
+    "list_my_transactions": ListMyTransactionsArgs,
     "draft_or_update_transaction": DraftOrUpdateTransactionArgs,
     "check_policy": CheckPolicyArgs,
     "record_confirmation": RecordConfirmationArgs,
@@ -193,15 +221,49 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "list_my_transactions",
+            "description": (
+                "List the representative's persisted KhaataVoice transactions and sales orders (including uncommitted "
+                "DRAFT / CONFIRMED / AWAITING_CONFIRMATION items from earlier voice sessions as well as recent "
+                "COMPLETED orders). Pass `resume_transaction_id` to re-attach an uncommitted order/draft to the "
+                "current session so it can be edited, confirmed, or committed without creating a duplicate."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "retailer_id": {
+                        "type": "STRING",
+                        "description": "Optional retailer code (e.g. KV-RET-001) to filter by.",
+                    },
+                    "pending_only": {
+                        "type": "BOOLEAN",
+                        "description": "Set true to list only uncommitted/open drafts and confirmed-but-uncommitted orders.",
+                    },
+                    "resume_transaction_id": {
+                        "type": "STRING",
+                        "description": "Optional transaction ID (e.g. txn_...) to re-attach as the active transaction.",
+                    },
+                    "limit": {
+                        "type": "INTEGER",
+                        "description": "Maximum number of recent transactions to return (default 10).",
+                    },
+                },
+            },
+        },
+        {
             "name": "draft_or_update_transaction",
             "description": (
-                "Create a new draft transaction or update the active session's draft — supports cash/return "
+                "Create a new draft transaction or update an active/resumed draft — supports cash/return "
                 "collections OR product Sales Orders (`order_items`). Updating automatically increments "
                 "transaction_version and invalidates any prior confirmation."
             ),
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
+                    "transaction_id": {
+                        "type": "STRING",
+                        "description": "Optional existing uncommitted transaction ID to update in-place instead of creating a duplicate.",
+                    },
                     "retailer_id": {
                         "type": "STRING",
                         "description": "Retailer code (e.g. KV-RET-001) or retailer name. Always include this.",
@@ -239,7 +301,11 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
                     },
                     "notes": {
                         "type": "STRING",
-                        "description": "Optional note or reason explicitly spoken by the representative (synced to KhaataVoice and Odoo Memo/Order/Delivery Note). NEVER invent a note yourself — if the rep has not spoken one yet, ask them whether they want to add a note before calling this tool, and omit this field if they say none/skip.",
+                        "description": "Optional note or reason EXPLICITLY spoken by the representative (synced to KhaataVoice and Odoo Memo/Order/Delivery Note). NEVER invent a note yourself — omit if the rep has not spoken one.",
+                    },
+                    "note_declined": {
+                        "type": "BOOLEAN",
+                        "description": "Set true ONLY AFTER asking the representative and hearing them say 'no note', 'none', 'skip', or 'leave it blank'.",
                     },
                     "start_new_transaction": {
                         "type": "BOOLEAN",

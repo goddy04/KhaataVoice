@@ -80,8 +80,8 @@ async def test_governed_agent_loop_read_confirm_act_and_close(tmp_path: Path) ->
             # Verify Gemini tool declarations endpoint
             r_tools = await client.get("/api/v1/agent/tools", headers=rep_h)
             assert r_tools.status_code == 200
-            assert r_tools.json()["count"] == 8
-            assert len(get_gemini_tool_declarations()) == 8
+            assert r_tools.json()["count"] == 9
+            assert len(get_gemini_tool_declarations()) == 9
 
             # 1. Start session -> IDLE
             r_ses = await client.post("/api/v1/agent/sessions", headers=rep_h, json={"channel": "web_audio_pwa"})
@@ -759,3 +759,72 @@ async def test_sales_order_voice_gateway_stock_credit_policy_and_odoo_commit(tmp
             policy_ids = {v["policy_id"] for v in val_body["violated_policies"]}
             assert "ODOO_CREDIT_LIMIT" in policy_ids
             assert "ODOO_STOCK_SHORTAGE" in policy_ids
+
+            # 4. Cross-session resume of a CONFIRMED-but-uncommitted Sales Order (leaving /voice tab and returning)
+            ses_a = (await client.post("/api/v1/agent/sessions", headers=rep_h, json={})).json()["id"]
+            r_uncomm = await client.post(
+                f"/api/v1/agent/sessions/{ses_a}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {
+                        "retailer_id": "KV-RET-001",
+                        "cash_received": 0,
+                        "return_amount": 0,
+                        "return_type": "none",
+                        "order_items": [{"product_identifier": "KV-PROD-002", "quantity": 5}],
+                        "notes": "Morning delivery",
+                    },
+                },
+            )
+            uncomm_id = r_uncomm.json()["tool_result"]["data"]["transaction"]["id"]
+            await client.post(
+                f"/api/v1/agent/sessions/{ses_a}/events",
+                headers=rep_h,
+                json={"event_type": "TOOL_CALL", "tool_name": "check_policy", "arguments": {}},
+            )
+            uncomm_conf_id = (
+                await client.post(
+                    f"/api/v1/agent/sessions/{ses_a}/events",
+                    headers=rep_h,
+                    json={
+                        "event_type": "TOOL_CALL",
+                        "tool_name": "record_confirmation",
+                        "arguments": {"confirmation_text": "5 Tata Salt = ₹140", "expected_version": 1},
+                    },
+                )
+            ).json()["tool_result"]["data"]["confirmation"]["id"]
+            # Rep accidentally leaves /voice tab -> session closes before commit
+            await client.post(f"/api/v1/agent/sessions/{ses_a}/close", headers=rep_h)
+
+            # Rep opens a brand-new voice session -> recalls & resumes the CONFIRMED order and commits it!
+            ses_b = (await client.post("/api/v1/agent/sessions", headers=rep_h, json={})).json()["id"]
+            r_list = await client.post(
+                f"/api/v1/agent/sessions/{ses_b}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "list_my_transactions",
+                    "arguments": {"pending_only": True, "resume_transaction_id": uncomm_id},
+                },
+            )
+            assert r_list.status_code == 200
+            list_data = r_list.json()["tool_result"]["data"]
+            assert list_data["resumed_transaction"]["id"] == uncomm_id
+            assert list_data["resumed_transaction"]["transaction_status"] == "CONFIRMED"
+            assert list_data["resumed_confirmation"]["id"] == uncomm_conf_id
+
+            # Now commit directly in Session B without recreating a duplicate order!
+            r_resume_cmt = await client.post(
+                f"/api/v1/agent/sessions/{ses_b}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "commit_txn",
+                    "arguments": {"confirmation_id": uncomm_conf_id},
+                },
+            )
+            assert r_resume_cmt.status_code == 200
+            assert r_resume_cmt.json()["tool_result"]["data"]["transaction"]["id"] == uncomm_id
+            assert len(fake_obj.sale_orders) == 2  # Original SO + this resumed SO, zero duplicate!

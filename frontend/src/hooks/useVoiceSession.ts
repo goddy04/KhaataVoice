@@ -154,6 +154,11 @@ export function useVoiceSession(options: UseVoiceSessionOptions = {}) {
 
     if (toolName === "get_retailer_ledger") {
       setRetailerLedger(data as unknown as ERPLedgerSnapshot);
+    } else if (toolName === "list_my_transactions") {
+      const resumed = data.resumed_transaction as TransactionRecord | undefined;
+      const resumedConf = data.resumed_confirmation as TransactionConfirmation | undefined;
+      if (resumed) setTransaction(resumed);
+      if (resumedConf) setConfirmation(resumedConf);
     } else if (toolName === "draft_or_update_transaction") {
       const txn = data.transaction as TransactionRecord | undefined;
       if (txn) {
@@ -164,6 +169,8 @@ export function useVoiceSession(options: UseVoiceSessionOptions = {}) {
       }
     } else if (toolName === "check_policy") {
       setPolicyValidation(data as unknown as PolicyValidationResult);
+      const txn = data.transaction as TransactionRecord | undefined;
+      if (txn) setTransaction(txn);
     } else if (toolName === "record_confirmation") {
       const conf = data.confirmation as TransactionConfirmation | undefined;
       const txn = data.transaction as TransactionRecord | undefined;
