@@ -735,9 +735,15 @@ async def test_sales_order_voice_gateway_stock_credit_policy_and_odoo_commit(tmp
                 },
             )
             assert r_cmt.status_code == 200
-            assert r_cmt.json()["tool_result"]["data"]["erp_result"]["erp_transaction_id"].startswith("SO:")
+            erp_res = r_cmt.json()["tool_result"]["data"]["erp_result"]
+            assert erp_res["erp_transaction_id"].startswith("SO:")
+            assert erp_res["delivery_state"] == "done"
+            assert erp_res["invoice_erp_id"].startswith("INV:")
+            assert Decimal(erp_res["updated_outstanding_balance"]) == Decimal("20180.00")
             assert len(fake_obj.sale_orders) == 1
             assert fake_obj.sale_orders[0]["state"] == "sale"
+            assert fake_obj.sale_orders[0]["invoice_status"] == "invoiced"
+            assert fake_obj.pickings[0]["state"] == "done"
             assert fake_obj.sale_orders[0]["client_order_ref"].startswith("Weekly restock order | KV:")
 
             # 3. Stock shortage + credit limit overage trigger REQUIRES_APPROVAL (HITL)!

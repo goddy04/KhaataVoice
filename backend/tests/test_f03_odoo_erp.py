@@ -305,8 +305,12 @@ class _FakeOdooObject:
                         for partner in self.partners:
                             if partner["id"] == m["partner_id"][0]:
                                 before = partner["credit"]
-                                partner["credit"] = max(0.0, before - m["amount_total"])
-                                m["_applied_credit_delta"] = before - partner["credit"]
+                                if m.get("move_type") == "out_invoice":
+                                    partner["credit"] = before + m["amount_total"]
+                                    m["_applied_credit_delta"] = -m["amount_total"]
+                                else:
+                                    partner["credit"] = max(0.0, before - m["amount_total"])
+                                    m["_applied_credit_delta"] = before - partner["credit"]
                 return True
             if method == "button_draft":
                 move_id = args[0][0]
@@ -363,16 +367,20 @@ class _FakeOdooObject:
         if model == "sale.order":
             if method == "search_read":
                 domain = args[0]
+                rows = list(self.sale_orders)
                 for clause in domain:
-                    if isinstance(clause, list) and clause[0] == "client_order_ref" and clause[1] == "=like":
-                        needle = str(clause[2]).strip("%")
-                        return [o for o in self.sale_orders if needle in str(o.get("client_order_ref") or "")]
-                partner_filter = next(
-                    (c[2] for c in domain if isinstance(c, list) and c[0] == "partner_id"), None
-                )
-                if partner_filter is not None:
-                    return [o for o in self.sale_orders if o["partner_id"][0] == partner_filter]
-                return list(self.sale_orders)
+                    if isinstance(clause, list) and len(clause) == 3:
+                        field, op, val = clause
+                        if field == "client_order_ref" and op == "=like":
+                            needle = str(val).strip("%")
+                            rows = [o for o in rows if needle in str(o.get("client_order_ref") or "")]
+                        elif field == "partner_id" and op == "=":
+                            rows = [o for o in rows if o["partner_id"][0] == val]
+                        elif field == "state" and op == "=":
+                            rows = [o for o in rows if o.get("state") == val]
+                        elif field == "invoice_status" and op == "=":
+                            rows = [o for o in rows if o.get("invoice_status") == val]
+                return rows
             if method == "create":
                 vals = args[0]
                 self.create_calls.append(("sale.order", vals))
@@ -391,6 +399,8 @@ class _FakeOdooObject:
                         "amount_total": total,
                         "currency_id": [20, "INR"],
                         "state": "draft",
+                        "invoice_status": "no",
+                        "invoice_ids": [],
                         "date_order": "2026-12-06 10:00:00",
                         "client_order_ref": vals.get("client_order_ref"),
                         "order_line": vals.get("order_line") or [],
@@ -402,11 +412,19 @@ class _FakeOdooObject:
                 for o in self.sale_orders:
                     if o["id"] == so_id:
                         o["state"] = "sale"
+                        o["invoice_status"] = "to invoice"
                         if not o.get("picking_ids"):
                             pid = self.next_pick_id
                             self.next_pick_id += 1
                             self.pickings.append(
-                                {"id": pid, "name": f"WH/OUT/{pid:05d}", "origin": o["name"], "note": False}
+                                {
+                                    "id": pid,
+                                    "name": f"WH/OUT/{pid:05d}",
+                                    "origin": o["name"],
+                                    "note": False,
+                                    "state": "assigned",
+                                    "move_ids": [],
+                                }
                             )
                             o["picking_ids"] = [pid]
                 raise xmlrpc.client.Fault(1, "TypeError: cannot marshal None unless allow_none is enabled")
@@ -444,15 +462,56 @@ class _FakeOdooObject:
                 return 1
 
         if model == "stock.picking":
+            if method == "read":
+                ids = args[0]
+                return [pk for pk in self.pickings if pk["id"] in ids]
             if method == "write":
                 ids, vals = args[0], args[1]
                 for pk in self.pickings:
                     if pk["id"] in ids:
                         pk.update(vals)
                 return True
+            if method == "button_validate":
+                pid = args[0][0]
+                for pk in self.pickings:
+                    if pk["id"] == pid:
+                        pk["state"] = "done"
+                raise xmlrpc.client.Fault(1, "TypeError: cannot marshal None unless allow_none is enabled")
             if method == "message_post":
                 self.chatter_notes.append((model, args[0][0], str(kwargs.get("body") or "")))
                 return 1
+
+        if model == "sale.advance.payment.inv":
+            if method == "create":
+                vals = args[0]
+                so_ids = vals.get("sale_order_ids", [[6, 0, []]])[0][2]
+                self._last_inv_wiz_so_ids = so_ids
+                return 900
+            if method == "create_invoices":
+                for so_id in getattr(self, "_last_inv_wiz_so_ids", []):
+                    for o in self.sale_orders:
+                        if o["id"] == so_id:
+                            mid = self.next_move_id
+                            self.next_move_id += 1
+                            self.moves.append(
+                                {
+                                    "id": mid,
+                                    "name": f"INV/26-27/{mid:04d}",
+                                    "move_type": "out_invoice",
+                                    "partner_id": o["partner_id"],
+                                    "amount_total": o["amount_total"],
+                                    "amount_residual": o["amount_total"],
+                                    "currency_id": [20, "INR"],
+                                    "state": "draft",
+                                    "invoice_date": "2026-12-06",
+                                    "date": "2026-12-06",
+                                    "ref": o.get("client_order_ref"),
+                                    "_applied_credit_delta": 0.0,
+                                }
+                            )
+                            o["invoice_ids"] = list(o.get("invoice_ids") or []) + [mid]
+                            o["invoice_status"] = "invoiced"
+                raise xmlrpc.client.Fault(1, "TypeError: cannot marshal None unless allow_none is enabled")
 
         return []
 
@@ -643,11 +702,17 @@ def test_odoo_adapter_product_catalog_and_idempotent_sales_order() -> None:
     assert so.success is True
     assert so.duplicate_prevented is False
     assert so.erp_transaction_id.startswith("SO:")
-    assert so.status == "sale"
+    assert so.status == "done"
+    assert so.delivery_state == "done"
+    assert so.invoice_erp_id is not None and so.invoice_erp_id.startswith("INV:")
+    # Verify customer balance updated immediately from 18,500 -> 20,180 (+1,680)!
+    assert so.updated_outstanding_balance == Decimal("20180.00")
     assert fake_obj.sale_orders[0]["amount_total"] == 1680.0
+    assert fake_obj.sale_orders[0]["invoice_status"] == "invoiced"
     assert fake_obj.sale_orders[0]["client_order_ref"] == "Weekly stock replenishment | KV:idem_so_001"
-    # Verify optional note also synced to the auto-generated Odoo Delivery Transfer & chatter
+    # Verify Delivery Transfer transitioned Ready -> Done and synced optional note & chatter
     assert len(fake_obj.pickings) == 1
+    assert fake_obj.pickings[0]["state"] == "done"
     assert fake_obj.pickings[0]["note"] == "Weekly stock replenishment"
     assert any(m == "sale.order" and "Weekly stock replenishment" in body for m, _, body in fake_obj.chatter_notes)
     assert any(m == "stock.picking" and "Weekly stock replenishment" in body for m, _, body in fake_obj.chatter_notes)

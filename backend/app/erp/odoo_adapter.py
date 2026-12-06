@@ -145,7 +145,16 @@ class OdooERPAdapter(ERPIntegrationAdapter):
     # Odoo 19.0 XML-RPC uses OdooMarshaller(allow_none=False); void model actions commit
     # cleanly on the server and return Python None, triggering a marshaling Fault.
     _VOID_XMLRPC_METHODS = frozenset(
-        {"action_draft", "action_cancel", "action_post", "action_confirm", "button_draft", "button_cancel"}
+        {
+            "action_draft",
+            "action_cancel",
+            "action_post",
+            "action_confirm",
+            "button_draft",
+            "button_cancel",
+            "button_validate",
+            "create_invoices",
+        }
     )
 
     def _execute(
@@ -482,6 +491,28 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         combined.sort(key=lambda r: (r.date or "", r.erp_transaction_id), reverse=True)
         return combined[:limit]
 
+    def _fetch_partner_uninvoiced_sales_total(self, odoo_partner_id: int) -> Decimal:
+        """Sum confirmed Odoo sales orders still awaiting invoicing so credit exposure is never understated."""
+        try:
+            rows = self._execute(
+                "sale.order",
+                "search_read",
+                [
+                    [
+                        ["partner_id", "=", odoo_partner_id],
+                        ["state", "=", "sale"],
+                        ["invoice_status", "=", "to invoice"],
+                    ]
+                ],
+                {"fields": ["amount_total"], "limit": 100},
+            )
+            return sum((_to_decimal(r.get("amount_total")) for r in rows), Decimal("0.00")).quantize(
+                Decimal("0.01")
+            )
+        except Exception as exc:
+            logger.debug("Non-fatal uninvoiced sale.order sum skipped for partner %s: %s", odoo_partner_id, exc)
+            return Decimal("0.00")
+
     def get_retailer_ledger(
         self,
         retailer_identifier: str,
@@ -493,6 +524,7 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         moves = self._fetch_partner_moves(summary.odoo_partner_id, summary.id, limit=history_limit)
         payments = self._fetch_partner_payments(summary.odoo_partner_id, summary.id, limit=history_limit)
         orders = self._fetch_partner_sales_orders(summary.odoo_partner_id, summary.id, limit=history_limit)
+        uninvoiced_total = self._fetch_partner_uninvoiced_sales_total(summary.odoo_partner_id)
 
         invoices = [m for m in moves if m.record_type == "INVOICE"]
         returns = [m for m in moves if m.record_type == "CREDIT_NOTE"]
@@ -502,8 +534,19 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             reverse=True,
         )[:history_limit]
 
+        effective_exposure = summary.outstanding_balance + uninvoiced_total
+        available_credit = (
+            max(Decimal("0.00"), summary.credit_limit - effective_exposure)
+            if summary.credit_limit > Decimal("0")
+            else Decimal("0.00")
+        )
+        credit_overage = (
+            max(Decimal("0.00"), effective_exposure - summary.credit_limit)
+            if summary.credit_limit > Decimal("0")
+            else Decimal("0.00")
+        )
         utilization = (
-            round(float((summary.outstanding_balance / summary.credit_limit) * Decimal("100")), 2)
+            round(float((effective_exposure / summary.credit_limit) * Decimal("100")), 2)
             if summary.credit_limit > Decimal("0")
             else 0.0
         )
@@ -518,9 +561,10 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         return ERPLedgerSnapshot(
             retailer=summary,
             outstanding_balance=summary.outstanding_balance,
+            uninvoiced_orders_total=uninvoiced_total,
             credit_limit=summary.credit_limit,
-            available_credit=summary.available_credit,
-            credit_overage=summary.credit_overage,
+            available_credit=available_credit,
+            credit_overage=credit_overage,
             credit_utilization_pct=utilization,
             account_status=summary.account_status,
             currency=summary.currency,
@@ -1074,26 +1118,105 @@ class OdooERPAdapter(ERPIntegrationAdapter):
                 f"Odoo sales order SO:{order_id} did not confirm (state={confirmed.get('state')})"
             )
         order_doc = str(confirmed.get("name") or order_id)
+        picking_ids = list(confirmed.get("picking_ids") or [])
         if notes:
             self._sync_sales_order_notes(
                 order_id=order_id,
                 order_doc=order_doc,
-                picking_ids=list(confirmed.get("picking_ids") or []),
+                picking_ids=picking_ids,
                 notes=notes,
                 prefix="KhaataVoice Order Note",
             )
+
+        # 1. Validate generated Delivery Transfer(s) so Odoo moves Ready -> Done and deducts physical stock
+        delivery_state = self._validate_sales_order_deliveries(picking_ids)
+
+        # 2. Generate & post Customer Invoice from the delivered Sales Order so Odoo updates res.partner.credit!
+        inv_id, inv_doc = self._invoice_sales_order(order_id, ref=client_ref)
+
         updated = self.get_retailer(str(partner_id))
         return ERPPostingResult(
             success=True,
             erp_transaction_id=f"SO:{order_id}",
             erp_document_number=order_doc,
+            invoice_erp_id=f"INV:{inv_id}" if inv_id else None,
+            invoice_document_number=inv_doc,
+            delivery_state=delivery_state,
             idempotency_key=idempotency_key,
             duplicate_prevented=False,
-            status=str(confirmed.get("state") or "sale"),
+            status="done" if delivery_state == "done" else str(confirmed.get("state") or "sale"),
             integration_mode=self.integration_mode,
             updated_outstanding_balance=updated.outstanding_balance,
-            message=notes or "Sales order confirmed in live Odoo ERP",
+            message=notes or "Sales order confirmed, delivered (Done), and invoiced in live Odoo ERP",
         )
+
+    def _validate_sales_order_deliveries(self, picking_ids: list[Any]) -> str | None:
+        """Validate Odoo stock.picking transfers so delivery moves from Ready ('assigned') to 'done'."""
+        int_pickings = [int(pid) for pid in picking_ids if isinstance(pid, int) or str(pid).isdigit()]
+        if not int_pickings:
+            return None
+        final_state: str | None = None
+        for pid in int_pickings:
+            rows = self._execute("stock.picking", "read", [[pid]], {"fields": ["id", "state", "move_ids"]})
+            if not rows:
+                continue
+            row = rows[0]
+            state = str(row.get("state") or "")
+            if state in {"done", "cancel"}:
+                final_state = state
+                continue
+            move_ids = [int(m) for m in (row.get("move_ids") or [])]
+            if move_ids:
+                moves = self._execute(
+                    "stock.move", "read", [move_ids], {"fields": ["id", "product_uom_qty", "quantity"]}
+                )
+                for mv in moves:
+                    demand = float(mv.get("product_uom_qty") or 0.0)
+                    done_qty = float(mv.get("quantity") or 0.0)
+                    if demand > 0 and done_qty < demand:
+                        self._execute("stock.move", "write", [[int(mv["id"])], {"quantity": demand}])
+            self._execute(
+                "stock.picking",
+                "button_validate",
+                [[pid]],
+                {"context": {"skip_backorder": True}},
+            )
+            check = self._execute("stock.picking", "read", [[pid]], {"fields": ["state"]})
+            final_state = str(check[0].get("state") or state) if check else state
+        return final_state
+
+    def _invoice_sales_order(self, order_id: int, *, ref: str | None = None) -> tuple[int | None, str | None]:
+        """Create and post the Customer Invoice (`out_invoice`) for a delivered Sales Order."""
+        ctx = {"active_ids": [order_id], "active_model": "sale.order"}
+        wiz_id = self._execute(
+            "sale.advance.payment.inv",
+            "create",
+            [
+                {
+                    "advance_payment_method": "delivered",
+                    "sale_order_ids": [(6, 0, [order_id])],
+                }
+            ],
+            {"context": ctx},
+        )
+        if not wiz_id:
+            return None, None
+        self._execute("sale.advance.payment.inv", "create_invoices", [[int(wiz_id)]], {"context": ctx})
+        so_rows = self._execute("sale.order", "read", [[order_id]], {"fields": ["invoice_ids"]})
+        inv_ids = [int(i) for i in (so_rows[0].get("invoice_ids") or [])] if so_rows else []
+        if not inv_ids:
+            return None, None
+        inv_id = inv_ids[-1]
+        inv_rows = self._execute("account.move", "read", [[inv_id]], {"fields": ["id", "name", "state", "ref"]})
+        if not inv_rows:
+            return inv_id, f"INV:{inv_id}"
+        inv = inv_rows[0]
+        if str(inv.get("state") or "") == "draft":
+            if ref and not inv.get("ref"):
+                self._execute("account.move", "write", [[inv_id], {"ref": ref}])
+            self._execute("account.move", "action_post", [[inv_id]])
+            inv = self._execute("account.move", "read", [[inv_id]], {"fields": ["id", "name", "state"]})[0]
+        return inv_id, str(inv.get("name") or f"INV:{inv_id}")
 
     def _sync_sales_order_notes(
         self,

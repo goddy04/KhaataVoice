@@ -74,6 +74,7 @@ class ERPLedgerSnapshot(BaseModel):
 
     retailer: ERPRetailerSummary
     outstanding_balance: Decimal
+    uninvoiced_orders_total: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     credit_limit: Decimal
     available_credit: Decimal
     credit_overage: Decimal
@@ -99,6 +100,9 @@ class ERPPostingResult(BaseModel):
     payment_document_number: str | None = None
     return_erp_id: str | None = None
     return_document_number: str | None = None
+    invoice_erp_id: str | None = None
+    invoice_document_number: str | None = None
+    delivery_state: str | None = None
     idempotency_key: str
     duplicate_prevented: bool = False
     status: str
