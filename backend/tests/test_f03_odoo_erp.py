@@ -157,8 +157,8 @@ class _FakeOdooObject:
                         if clause[1] == "=":
                             return [p for p in self.payments if p.get("memo") == clause[2]]
                         if clause[1] == "=like":
-                            prefix = str(clause[2]).rstrip("%")
-                            return [p for p in self.payments if str(p.get("memo") or "").startswith(prefix)]
+                            needle = str(clause[2]).strip("%")
+                            return [p for p in self.payments if needle in str(p.get("memo") or "")]
                     if isinstance(clause, list) and clause[0] == "partner_id":
                         return [p for p in self.payments if p["partner_id"] == clause[2]]
                 return list(self.payments)
@@ -234,11 +234,11 @@ class _FakeOdooObject:
                                 if m.get("ref") == clause[2] and m.get("move_type") == "out_refund"
                             ]
                         if clause[1] == "=like":
-                            prefix = str(clause[2]).rstrip("%")
+                            needle = str(clause[2]).strip("%")
                             return [
                                 m
                                 for m in self.moves
-                                if str(m.get("ref") or "").startswith(prefix) and m.get("move_type") == "out_refund"
+                                if needle in str(m.get("ref") or "") and m.get("move_type") == "out_refund"
                             ]
                 partner_filter = next(
                     (c[2] for c in domain if isinstance(c, list) and c[0] == "partner_id"), None
@@ -385,7 +385,7 @@ def test_odoo_adapter_idempotent_payment_and_return_posting() -> None:
     assert res1.erp_transaction_id.startswith("PAY:")
     assert res1.status == "paid"
     assert res1.updated_outstanding_balance == Decimal("8500.00")
-    assert fake_obj.create_calls[0][1]["memo"] == "KV:idem_pay_001 | Partial cash collection against overdue invoice"
+    assert fake_obj.create_calls[0][1]["memo"] == "Partial cash collection against overdue invoice | KV:idem_pay_001"
 
     # Replay same idempotency_key -> duplicate prevented, NO second create() call, balance unchanged
     res1_dup = adapter.post_payment(

@@ -525,12 +525,12 @@ class OdooERPAdapter(ERPIntegrationAdapter):
 
     @staticmethod
     def _build_odoo_memo(idempotency_key: str, notes: str | None = None) -> str:
-        """Build an idempotency-prefixed Odoo Memo / Ref that also preserves human-readable reason/notes."""
+        """Build an Odoo Memo / Ref with the human-readable reason first, followed by the KV idempotency tag."""
         tag = f"KV:{idempotency_key}"
         clean = " ".join((notes or "").split()).strip()
         if not clean:
             return tag
-        return f"{tag} | {clean[:180]}"
+        return f"{clean[:180]} | {tag}"
 
     def _post_chatter_note(self, model: str, record_id: int, body: str | None) -> None:
         """Best-effort chatter log on an Odoo record (never fails the core ERP transaction)."""
@@ -564,11 +564,11 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         idem_tag = f"KV:{idempotency_key}"
         memo_text = self._build_odoo_memo(idempotency_key, notes)
 
-        # Idempotency check in Odoo before creating a new payment (prefix matches 'KV:<key>' and 'KV:<key> | <notes>')
+        # Idempotency check in Odoo before creating a new payment (matches KV:<key> anywhere in memo)
         existing = self._execute(
             "account.payment",
             "search_read",
-            [[["memo", "=like", f"{idem_tag}%"], ["state", "not in", ["canceled", "cancel"]]]],
+            [[["memo", "=like", f"%{idem_tag}%"], ["state", "not in", ["canceled", "cancel"]]]],
             {"fields": ["id", "name", "state", "amount"], "limit": 1},
         )
         if existing:
@@ -643,13 +643,13 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         idem_tag = f"KV:{idempotency_key}"
         ref_text = self._build_odoo_memo(idempotency_key, notes)
 
-        # Idempotency check in Odoo before creating a new credit note
+        # Idempotency check in Odoo before creating a new credit note (matches KV:<key> anywhere in ref)
         existing = self._execute(
             "account.move",
             "search_read",
             [
                 [
-                    ["ref", "=like", f"{idem_tag}%"],
+                    ["ref", "=like", f"%{idem_tag}%"],
                     ["move_type", "=", "out_refund"],
                     ["state", "not in", ["cancel"]],
                 ]
