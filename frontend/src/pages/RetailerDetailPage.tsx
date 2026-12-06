@@ -84,7 +84,13 @@ export const RetailerDetailPage: React.FC = () => {
               <div className="kpi-card">
                 <div className="kpi-label">Outstanding Balance</div>
                 <div className="kpi-value">{formatINR(ledger.outstanding_balance)}</div>
-                <div className="kpi-sub">Authoritative Odoo receivable</div>
+                <div className="kpi-sub">
+                  {Number(ledger.advance_credit || 0) > 0
+                    ? `Advance credit: ${formatINR(ledger.advance_credit || 0)}`
+                    : Number(ledger.uninvoiced_orders_total || 0) > 0
+                      ? `+ ${formatINR(ledger.uninvoiced_orders_total || 0)} uninvoiced orders`
+                      : "Authoritative Odoo receivable"}
+                </div>
               </div>
               <div className="kpi-card">
                 <div className="kpi-label">Credit Limit</div>

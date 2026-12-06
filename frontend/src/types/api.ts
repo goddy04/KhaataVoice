@@ -82,6 +82,8 @@ export interface ERPRetailerSummary {
   email: string | null;
   phone: string | null;
   outstanding_balance: string;
+  advance_credit?: string;
+  uninvoiced_orders_total?: string;
   credit_limit: string;
   available_credit: string;
   credit_overage: string;
@@ -106,6 +108,8 @@ export interface ERPTransactionRecord {
 export interface ERPLedgerSnapshot {
   retailer: ERPRetailerSummary;
   outstanding_balance: string;
+  advance_credit?: string;
+  uninvoiced_orders_total?: string;
   credit_limit: string;
   available_credit: string;
   credit_overage: string;

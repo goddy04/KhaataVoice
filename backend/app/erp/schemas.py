@@ -34,6 +34,8 @@ class ERPRetailerSummary(BaseModel):
     email: str | None = None
     phone: str | None = None
     outstanding_balance: Decimal = Field(ge=Decimal("0"))
+    advance_credit: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    uninvoiced_orders_total: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     credit_limit: Decimal = Field(ge=Decimal("0"))
     available_credit: Decimal = Field(ge=Decimal("0"))
     credit_overage: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
@@ -74,6 +76,7 @@ class ERPLedgerSnapshot(BaseModel):
 
     retailer: ERPRetailerSummary
     outstanding_balance: Decimal
+    advance_credit: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     uninvoiced_orders_total: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     credit_limit: Decimal
     available_credit: Decimal

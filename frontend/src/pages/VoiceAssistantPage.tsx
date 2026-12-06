@@ -402,6 +402,18 @@ export const VoiceAssistantPage: React.FC<{ sessionOptions?: UseVoiceSessionOpti
                   <span style={{ color: "var(--color-text-secondary)" }}>Outstanding Balance</span>
                   <strong>{formatINR(voice.retailerLedger.outstanding_balance)}</strong>
                 </div>
+                {Number(voice.retailerLedger.advance_credit || 0) > 0 && (
+                  <div className="row-between" style={{ fontSize: "0.82rem", color: "var(--color-primary)" }}>
+                    <span>Advance / Overpayment Credit</span>
+                    <strong>{formatINR(voice.retailerLedger.advance_credit || 0)}</strong>
+                  </div>
+                )}
+                {Number(voice.retailerLedger.uninvoiced_orders_total || 0) > 0 && (
+                  <div className="row-between" style={{ fontSize: "0.82rem", color: "#b45309" }}>
+                    <span>Uninvoiced Open Orders</span>
+                    <strong>+ {formatINR(voice.retailerLedger.uninvoiced_orders_total || 0)}</strong>
+                  </div>
+                )}
                 <div className="row-between" style={{ fontSize: "0.88rem" }}>
                   <span style={{ color: "var(--color-text-secondary)" }}>Credit Limit / Available</span>
                   <span>

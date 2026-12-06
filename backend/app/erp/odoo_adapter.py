@@ -195,16 +195,21 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             raise ERPIntegrationError(f"Odoo operation {model}.{method} failed: {exc}") from exc
 
     @staticmethod
-    def _derive_account_status(partner: dict[str, Any]) -> AccountStatus:
+    def _derive_account_status(
+        partner: dict[str, Any],
+        *,
+        uninvoiced_total: Decimal = Decimal("0.00"),
+    ) -> AccountStatus:
         if not partner.get("active", True):
             return AccountStatus.INACTIVE
         trust = str(partner.get("trust") or "normal").lower()
         if trust == "bad":
             return AccountStatus.RESTRICTED
-        credit = _to_decimal(partner.get("credit"))
+        raw_credit = _to_decimal(partner.get("credit"))
+        effective_exposure = max(Decimal("0.00"), raw_credit + uninvoiced_total)
         limit = _to_decimal(partner.get("credit_limit"))
         use_limit = bool(partner.get("use_partner_credit_limit", False))
-        if use_limit and limit > Decimal("0") and credit > limit:
+        if use_limit and limit > Decimal("0") and effective_exposure > limit:
             return AccountStatus.CREDIT_HOLD
         return AccountStatus.ACTIVE
 
@@ -214,13 +219,21 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             return str(raw_currency[1]).upper()
         return "INR"
 
-    def _partner_to_summary(self, partner: dict[str, Any]) -> ERPRetailerSummary:
+    def _partner_to_summary(
+        self,
+        partner: dict[str, Any],
+        *,
+        uninvoiced_total: Decimal = Decimal("0.00"),
+    ) -> ERPRetailerSummary:
         partner_id = int(partner["id"])
         code = _clean_opt_str(partner.get("ref")) or f"odoo_{partner_id}"
-        outstanding = max(Decimal("0.00"), _to_decimal(partner.get("credit")))
+        raw_credit = _to_decimal(partner.get("credit"))
+        outstanding = max(Decimal("0.00"), raw_credit)
+        advance_credit = max(Decimal("0.00"), -raw_credit)
+        effective_exposure = max(Decimal("0.00"), raw_credit + uninvoiced_total)
         credit_limit = max(Decimal("0.00"), _to_decimal(partner.get("credit_limit")))
-        available = max(Decimal("0.00"), credit_limit - outstanding)
-        overage = max(Decimal("0.00"), outstanding - credit_limit) if credit_limit > Decimal("0") else Decimal("0.00")
+        available = max(Decimal("0.00"), credit_limit - effective_exposure) if credit_limit > Decimal("0") else Decimal("0.00")
+        overage = max(Decimal("0.00"), effective_exposure - credit_limit) if credit_limit > Decimal("0") else Decimal("0.00")
 
         return ERPRetailerSummary(
             id=code,
@@ -230,10 +243,12 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             email=_clean_opt_str(partner.get("email")),
             phone=_clean_opt_str(partner.get("phone")),
             outstanding_balance=outstanding,
+            advance_credit=advance_credit,
+            uninvoiced_orders_total=uninvoiced_total,
             credit_limit=credit_limit,
             available_credit=available,
             credit_overage=overage,
-            account_status=self._derive_account_status(partner),
+            account_status=self._derive_account_status(partner, uninvoiced_total=uninvoiced_total),
             currency=self._parse_currency(partner.get("currency_id")),
             integration_mode=self.integration_mode,
         )
@@ -301,6 +316,35 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             }
 
     # --------------------------------------------------------- Retailer Lookup
+    def _fetch_uninvoiced_sales_totals_by_partner(self, partner_ids: list[int]) -> dict[int, Decimal]:
+        """Batch-sum uninvoiced confirmed sales orders per Odoo partner so list & detail views match."""
+        if not partner_ids:
+            return {}
+        totals: dict[int, Decimal] = {}
+        try:
+            rows = self._execute(
+                "sale.order",
+                "search_read",
+                [
+                    [
+                        ["partner_id", "in", partner_ids],
+                        ["state", "=", "sale"],
+                        ["invoice_status", "=", "to invoice"],
+                    ]
+                ],
+                {"fields": ["partner_id", "amount_total"], "limit": 500},
+            )
+            for r in rows:
+                p_raw = r.get("partner_id")
+                pid = int(p_raw[0]) if isinstance(p_raw, (list, tuple)) and p_raw else int(p_raw or 0)
+                if pid:
+                    totals[pid] = (totals.get(pid, Decimal("0.00")) + _to_decimal(r.get("amount_total"))).quantize(
+                        Decimal("0.01")
+                    )
+        except Exception as exc:
+            logger.debug("Non-fatal batch uninvoiced sale.order fetch skipped: %s", exc)
+        return totals
+
     def list_retailers(
         self,
         *,
@@ -318,11 +362,16 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             [domain],
             {"fields": self.PARTNER_FIELDS, "limit": limit, "order": "ref asc, name asc"},
         )
-        return [self._partner_to_summary(row) for row in rows]
+        uninvoiced_map = self._fetch_uninvoiced_sales_totals_by_partner([int(r["id"]) for r in rows])
+        return [
+            self._partner_to_summary(row, uninvoiced_total=uninvoiced_map.get(int(row["id"]), Decimal("0.00")))
+            for row in rows
+        ]
 
     def get_retailer(self, retailer_identifier: str) -> ERPRetailerSummary:
         raw = self._resolve_partner_raw(retailer_identifier)
-        return self._partner_to_summary(raw)
+        uninvoiced_total = self._fetch_partner_uninvoiced_sales_total(int(raw["id"]))
+        return self._partner_to_summary(raw, uninvoiced_total=uninvoiced_total)
 
     # --------------------------------------------------------- Ledger & History
     def _fetch_partner_moves(
@@ -520,11 +569,11 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         history_limit: int = 10,
     ) -> ERPLedgerSnapshot:
         raw = self._resolve_partner_raw(retailer_identifier)
-        summary = self._partner_to_summary(raw)
+        uninvoiced_total = self._fetch_partner_uninvoiced_sales_total(int(raw["id"]))
+        summary = self._partner_to_summary(raw, uninvoiced_total=uninvoiced_total)
         moves = self._fetch_partner_moves(summary.odoo_partner_id, summary.id, limit=history_limit)
         payments = self._fetch_partner_payments(summary.odoo_partner_id, summary.id, limit=history_limit)
         orders = self._fetch_partner_sales_orders(summary.odoo_partner_id, summary.id, limit=history_limit)
-        uninvoiced_total = self._fetch_partner_uninvoiced_sales_total(summary.odoo_partner_id)
 
         invoices = [m for m in moves if m.record_type == "INVOICE"]
         returns = [m for m in moves if m.record_type == "CREDIT_NOTE"]
@@ -534,17 +583,7 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             reverse=True,
         )[:history_limit]
 
-        effective_exposure = summary.outstanding_balance + uninvoiced_total
-        available_credit = (
-            max(Decimal("0.00"), summary.credit_limit - effective_exposure)
-            if summary.credit_limit > Decimal("0")
-            else Decimal("0.00")
-        )
-        credit_overage = (
-            max(Decimal("0.00"), effective_exposure - summary.credit_limit)
-            if summary.credit_limit > Decimal("0")
-            else Decimal("0.00")
-        )
+        effective_exposure = max(Decimal("0.00"), _to_decimal(raw.get("credit")) + uninvoiced_total)
         utilization = (
             round(float((effective_exposure / summary.credit_limit) * Decimal("100")), 2)
             if summary.credit_limit > Decimal("0")
@@ -561,10 +600,11 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         return ERPLedgerSnapshot(
             retailer=summary,
             outstanding_balance=summary.outstanding_balance,
+            advance_credit=summary.advance_credit,
             uninvoiced_orders_total=uninvoiced_total,
             credit_limit=summary.credit_limit,
-            available_credit=available_credit,
-            credit_overage=credit_overage,
+            available_credit=summary.available_credit,
+            credit_overage=summary.credit_overage,
             credit_utilization_pct=utilization,
             account_status=summary.account_status,
             currency=summary.currency,

@@ -87,8 +87,9 @@ class PolicyEngine:
         }
 
         current_outstanding = ledger.outstanding_balance
+        advance_credit = getattr(ledger, "advance_credit", Decimal("0.00"))
         uninvoiced_orders = getattr(ledger, "uninvoiced_orders_total", Decimal("0.00"))
-        effective_outstanding = current_outstanding + uninvoiced_orders
+        effective_outstanding = current_outstanding - advance_credit + uninvoiced_orders
         projected_outstanding = max(
             Decimal("0.00"),
             effective_outstanding + transaction.order_total - transaction.cash_received - transaction.return_amount,
