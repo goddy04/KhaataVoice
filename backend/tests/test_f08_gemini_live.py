@@ -131,7 +131,7 @@ def test_create_genai_client_defaults_to_vertexai_keyless_adc() -> None:
         create_genai_client(bad_cfg)
 
 
-def test_live_config_and_multilingual_prompt_include_vad_bargein_and_6_tools() -> None:
+def test_live_config_and_multilingual_prompt_include_vad_bargein_and_7_tools() -> None:
     cfg = Settings(_env_file=None)
     rep = User(
         name="Ravi Kumar",
@@ -146,9 +146,10 @@ def test_live_config_and_multilingual_prompt_include_vad_bargein_and_6_tools() -
     assert "Hinglish" in prompt and "Tanglish" in prompt
     assert "Kumar Stores" in prompt
     assert "READ -> CONFIRM -> ACT" in prompt
+    assert "request_committed_amendment" in prompt
 
     live_cfg = build_live_connect_config(settings=cfg, system_instruction=prompt)
-    assert len(live_cfg.tools[0].function_declarations) == 6
+    assert len(live_cfg.tools[0].function_declarations) == 7
     assert live_cfg.input_audio_transcription is not None
     assert live_cfg.output_audio_transcription is not None
     assert live_cfg.realtime_input_config.automatic_activity_detection.disabled is False

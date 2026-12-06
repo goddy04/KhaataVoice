@@ -101,3 +101,18 @@ class ERPIntegrationAdapter(ABC):
     @abstractmethod
     def get_transaction_status(self, erp_transaction_id: str) -> ERPTransactionStatus:
         """Retrieve live status of a previously posted ERP transaction."""
+
+    @abstractmethod
+    def amend_committed_transaction(
+        self,
+        *,
+        retailer_identifier: str,
+        existing_erp_transaction_id: str,
+        new_cash_amount: Decimal,
+        new_return_amount: Decimal,
+        new_return_type: ReturnType,
+        idempotency_key: str,
+        currency: str = "INR",
+        notes: str | None = None,
+    ) -> ERPPostingResult:
+        """Manager-approved in-place amendment of a committed ERP payment/credit note."""

@@ -12,6 +12,7 @@ Enforces:
 
 from __future__ import annotations
 
+from decimal import Decimal
 import logging
 from typing import Any
 
@@ -35,6 +36,7 @@ from app.models.entities import (
 from app.models.enums import (
     ActorType,
     ApprovalStatus,
+    ReturnType,
     TransactionStatus,
     UserRole,
     UserStatus,
@@ -43,7 +45,11 @@ from app.persistence.interfaces import PersistenceBundle
 from app.security.rbac import Permission, assert_distributor_scope, has_permission
 from app.services.audit_service import AuditService
 from app.services.policy_engine import PolicyEngine
-from app.services.transaction_service import TERMINAL_OR_LOCKED_STATUSES, TransactionService
+from app.services.transaction_service import (
+    TERMINAL_OR_LOCKED_STATUSES,
+    TransactionService,
+    infer_transaction_type,
+)
 from app.services.unit_economics_service import UnitEconomicsService
 
 logger = logging.getLogger(__name__)
@@ -252,6 +258,118 @@ class HITLService:
         )
         return saved_exc
 
+    # ---------------------------------- Post-Commit Amendment HITL Request
+    def request_committed_amendment(
+        self,
+        *,
+        transaction_id: str,
+        actor: User,
+        proposed_cash_received: Decimal,
+        proposed_return_amount: Decimal = Decimal("0.00"),
+        proposed_return_type: ReturnType = ReturnType.NONE,
+        reason: str,
+        proposed_notes: str | None = None,
+        assigned_manager_id: str | None = None,
+        actor_type: ActorType = ActorType.USER,
+    ) -> HITLException:
+        """Raise a manager-approved HITL correction request for an already-committed transaction.
+
+        Never modifies the committed transaction or Odoo directly; only an assigned Sales Manager
+        approving this HITL exception can trigger the audited in-place Odoo amendment.
+        """
+        if not has_permission(actor, Permission.TRANSACTION_UPDATE_OWN):
+            raise AuthorizationError(f"Role '{actor.role.value}' cannot request transaction amendments")
+
+        txn = self._persistence.operational.get_transaction(transaction_id)
+        if txn is None:
+            raise EntityNotFoundError("Transaction", transaction_id)
+        if txn.representative_id != actor.id:
+            raise AuthorizationError("Cannot request amendment for another representative's transaction")
+        if txn.transaction_status != TransactionStatus.COMPLETED or not txn.external_erp_transaction_id:
+            raise InvalidStateTransitionError(
+                "Post-commit amendment requests apply only to COMPLETED transactions with an ERP reference. "
+                "Pre-commit drafts can be updated directly."
+            )
+        proposed_cash_received = Decimal(proposed_cash_received).quantize(Decimal("0.01"))
+        proposed_return_amount = Decimal(proposed_return_amount).quantize(Decimal("0.01"))
+        if proposed_cash_received <= Decimal("0") and proposed_return_amount <= Decimal("0"):
+            raise InvalidStateTransitionError("Proposed amendment must have a positive cash or return amount")
+        if proposed_return_amount > Decimal("0") and proposed_return_type == ReturnType.NONE:
+            raise InvalidStateTransitionError(
+                "proposed_return_type must be 'product_return' or 'damaged_goods' when proposed_return_amount > 0"
+            )
+        if proposed_return_amount == Decimal("0"):
+            proposed_return_type = ReturnType.NONE
+
+        # Idempotent guard: return existing pending amendment for this transaction if already open
+        existing_pending = [
+            e
+            for e in self._persistence.operational.list_hitl_exceptions(
+                representative_id=actor.id,
+                approval_status=ApprovalStatus.PENDING,
+            )
+            if e.transaction_id == txn.id and e.exception_type == "POST_COMMIT_AMENDMENT"
+        ]
+        if existing_pending:
+            return existing_pending[0]
+
+        manager = self._resolve_manager(
+            distributor_id=actor.assigned_distributor,
+            requested_manager_id=assigned_manager_id,
+        )
+        ledger = self._erp.get_retailer_ledger(txn.retailer_id)
+
+        proposed_payload: dict[str, Any] = {
+            "current_cash_received": str(txn.cash_received),
+            "current_return_amount": str(txn.return_amount),
+            "current_return_type": txn.return_type.value,
+            "current_erp_transaction_id": txn.external_erp_transaction_id,
+            "proposed_cash_received": str(proposed_cash_received),
+            "proposed_return_amount": str(proposed_return_amount),
+            "proposed_return_type": proposed_return_type.value,
+            "proposed_notes": proposed_notes,
+        }
+        clean_reason = (reason or "").strip() or "Representative requested correction of committed amount"
+        summary_reason = (
+            f"Post-commit amendment requested for {txn.external_erp_transaction_id}: "
+            f"Cash ₹{txn.cash_received} → ₹{proposed_cash_received}, "
+            f"Return ₹{txn.return_amount} → ₹{proposed_return_amount}. Reason: {clean_reason}"
+        )
+
+        exc = HITLException(
+            transaction_id=txn.id,
+            policy_id="POST_COMMIT_AMENDMENT",
+            retailer_id=txn.retailer_id,
+            representative_id=actor.id,
+            assigned_manager_id=manager.id,
+            exception_type="POST_COMMIT_AMENDMENT",
+            proposed_amendment=proposed_payload,
+            exception_reason=summary_reason,
+            approval_status=ApprovalStatus.PENDING,
+        )
+        saved_exc = self._persistence.operational.create_hitl_exception(exc)
+
+        self._audit.record(
+            actor_type=actor_type,
+            actor_id=actor.id,
+            transaction_id=txn.id,
+            retailer_id=txn.retailer_id,
+            event_type="HITL_AMENDMENT_REQUESTED",
+            tool_name="request_committed_amendment",
+            result_status="PENDING",
+            request_metadata=proposed_payload,
+            response_metadata={"exception_id": saved_exc.id, "assigned_manager_id": manager.id},
+        )
+        self._notify(
+            user_id=manager.id,
+            notification_type="HITL_AMENDMENT_REQUESTED",
+            title=f"Post-Commit Correction Requested: {ledger.retailer.name}",
+            message=f"{actor.name}: {summary_reason}",
+            transaction_id=txn.id,
+            exception_id=saved_exc.id,
+        )
+        return saved_exc
+
     # ---------------------------------------------------- RBAC-Scoped Queries
     def list_exceptions(
         self,
@@ -371,6 +489,99 @@ class HITLService:
         txn = self._persistence.operational.get_transaction(exc.transaction_id)
         if txn is None:
             raise EntityNotFoundError("Transaction", exc.transaction_id)
+
+        # ---- Branch A: Manager-Approved Post-Commit Amendment (Updates ACTUAL Odoo + Firestore Row)
+        if exc.exception_type == "POST_COMMIT_AMENDMENT" and exc.proposed_amendment:
+            if txn.transaction_status != TransactionStatus.COMPLETED or not txn.external_erp_transaction_id:
+                raise InvalidStateTransitionError(
+                    "Post-commit amendment requires a COMPLETED transaction with an ERP reference"
+                )
+            prop = exc.proposed_amendment
+            new_cash = Decimal(str(prop["proposed_cash_received"]))
+            new_ret = Decimal(str(prop["proposed_return_amount"]))
+            new_ret_type = ReturnType(str(prop["proposed_return_type"]))
+            base_notes = (prop.get("proposed_notes") or "").strip() or (txn.notes or "").strip()
+            amend_tag = f"Amended (Manager: {comment.strip()})"
+            new_notes = f"{base_notes} | {amend_tag}" if base_notes else amend_tag
+            if len(new_notes) > 500:
+                new_notes = new_notes[:497] + "..."
+
+            before_snapshot = {
+                "cash_received": str(txn.cash_received),
+                "return_amount": str(txn.return_amount),
+                "return_type": txn.return_type.value,
+                "external_erp_transaction_id": txn.external_erp_transaction_id,
+                "transaction_version": txn.transaction_version,
+            }
+
+            erp_result = self._erp.amend_committed_transaction(
+                retailer_identifier=txn.retailer_id,
+                existing_erp_transaction_id=txn.external_erp_transaction_id,
+                new_cash_amount=new_cash,
+                new_return_amount=new_ret,
+                new_return_type=new_ret_type,
+                idempotency_key=txn.idempotency_key,
+                currency=txn.currency,
+                notes=new_notes,
+            )
+
+            txn.cash_received = new_cash
+            txn.return_amount = new_ret
+            txn.return_type = new_ret_type
+            txn.transaction_type = infer_transaction_type(new_cash, new_ret, new_ret_type)
+            txn.external_erp_transaction_id = erp_result.erp_transaction_id or txn.external_erp_transaction_id
+            txn.notes = new_notes
+            txn.transaction_version += 1
+            updated_txn = self._persistence.operational.update_transaction(txn)
+
+            exc.approval_status = ApprovalStatus.APPROVED
+            exc.manager_comment = comment.strip()
+            exc.approved_at = utc_now()
+            updated_exc = self._persistence.operational.update_hitl_exception(exc)
+
+            self._audit.record(
+                actor_type=ActorType.MANAGER,
+                actor_id=manager.id,
+                transaction_id=updated_txn.id,
+                retailer_id=updated_txn.retailer_id,
+                event_type="COMMITTED_TRANSACTION_AMENDED",
+                result_status="APPROVED",
+                request_metadata={
+                    "exception_id": updated_exc.id,
+                    "manager_comment": updated_exc.manager_comment,
+                    "before": before_snapshot,
+                },
+                response_metadata={
+                    "after": {
+                        "cash_received": str(updated_txn.cash_received),
+                        "return_amount": str(updated_txn.return_amount),
+                        "return_type": updated_txn.return_type.value,
+                        "external_erp_transaction_id": updated_txn.external_erp_transaction_id,
+                        "transaction_version": updated_txn.transaction_version,
+                    },
+                    "erp_document_number": erp_result.erp_document_number,
+                    "updated_outstanding_balance": str(erp_result.updated_outstanding_balance),
+                },
+            )
+            self._unit_economics.record_hitl_decision_cost(
+                exception=updated_exc,
+                distributor_id=manager.assigned_distributor,
+            )
+            self._notify(
+                user_id=rep.id,
+                notification_type="HITL_AMENDMENT_APPROVED",
+                title=f"Correction Approved & Updated in Odoo ({updated_txn.retailer_id})",
+                message=(
+                    f"{manager.name} approved your correction on {updated_txn.id} "
+                    f"(Cash ₹{updated_txn.cash_received}, Return ₹{updated_txn.return_amount}; "
+                    f"Odoo doc: {erp_result.erp_document_number}). Comment: {updated_exc.manager_comment}"
+                ),
+                transaction_id=updated_txn.id,
+                exception_id=updated_exc.id,
+            )
+            return updated_exc, updated_txn, erp_result
+
+        # ---- Branch B: Standard Pre-Commit Policy Violation Approval
         if txn.transaction_status in TERMINAL_OR_LOCKED_STATUSES:
             raise InvalidStateTransitionError(
                 f"Cannot approve exception for transaction in '{txn.transaction_status.value}' status"
@@ -463,8 +674,12 @@ class HITLService:
         exc.rejected_at = utc_now()
         updated_exc = self._persistence.operational.update_hitl_exception(exc)
 
-        txn.transaction_status = TransactionStatus.REJECTED
-        updated_txn = self._persistence.operational.update_transaction(txn)
+        # For post-commit amendment rejections, keep the committed transaction COMPLETED & untouched!
+        if exc.exception_type == "POST_COMMIT_AMENDMENT":
+            updated_txn = txn
+        else:
+            txn.transaction_status = TransactionStatus.REJECTED
+            updated_txn = self._persistence.operational.update_transaction(txn)
 
         self._audit.record(
             actor_type=ActorType.MANAGER,

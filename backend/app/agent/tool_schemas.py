@@ -34,7 +34,15 @@ class DraftOrUpdateTransactionArgs(ToolArgsBase):
     return_amount: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     return_type: ReturnType = Field(default=ReturnType.NONE)
     currency: str = Field(default="INR", min_length=3, max_length=3)
-    notes: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Concise human-readable reason or context for this transaction (persisted in KhaataVoice and Odoo Memo/Credit Note).",
+    )
+    start_new_transaction: bool = Field(
+        default=False,
+        description="Set true ONLY when starting a completely separate new transaction after a previous one was committed.",
+    )
 
 
 class CheckPolicyArgs(ToolArgsBase):
@@ -89,6 +97,18 @@ class EscalateHITLArgs(ToolArgsBase):
     reason: str | None = Field(default=None, max_length=1000)
 
 
+class RequestCommittedAmendmentArgs(ToolArgsBase):
+    transaction_id: str | None = Field(
+        default=None,
+        description="Committed transaction ID to amend (defaults to active session transaction).",
+    )
+    proposed_cash_received: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    proposed_return_amount: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    proposed_return_type: ReturnType = Field(default=ReturnType.NONE)
+    reason: str = Field(..., min_length=3, max_length=1000)
+    proposed_notes: str | None = Field(default=None, max_length=500)
+
+
 ALLOWED_TOOL_SCHEMAS: dict[str, type[ToolArgsBase]] = {
     "get_retailer_ledger": GetRetailerLedgerArgs,
     "draft_or_update_transaction": DraftOrUpdateTransactionArgs,
@@ -96,6 +116,7 @@ ALLOWED_TOOL_SCHEMAS: dict[str, type[ToolArgsBase]] = {
     "record_confirmation": RecordConfirmationArgs,
     "commit_txn": CommitTxnArgs,
     "escalate_hitl": EscalateHITLArgs,
+    "request_committed_amendment": RequestCommittedAmendmentArgs,
 }
 
 
@@ -161,10 +182,14 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
                     },
                     "notes": {
                         "type": "STRING",
-                        "description": "Optional short description of goods or payment context.",
+                        "description": "The reason or note explicitly given by the representative for this transaction (stored in KhaataVoice and Odoo ERP Memo). If the representative has not given a reason yet, ask them briefly before calling this tool instead of inventing a generic reason.",
+                    },
+                    "start_new_transaction": {
+                        "type": "BOOLEAN",
+                        "description": "Set true ONLY when logging a completely separate new collection after an earlier one was already committed. NEVER set true to correct a committed transaction — use request_committed_amendment instead.",
                     },
                 },
-                "required": ["retailer_id", "cash_received", "return_amount", "return_type"],
+                "required": ["retailer_id", "cash_received", "return_amount", "return_type", "notes"],
             },
         },
         {
@@ -260,6 +285,45 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
                         "description": "Clear summary of why manager approval is needed.",
                     },
                 },
+            },
+        },
+        {
+            "name": "request_committed_amendment",
+            "description": (
+                "Raise a Sales Manager HITL approval request to correct an ALREADY COMMITTED Odoo transaction "
+                "(e.g., rep committed ₹20,000 by mistake instead of ₹2,000). Never modifies Odoo directly; "
+                "once the Sales Manager approves, the backend updates the exact Odoo and Firestore record in-place."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "transaction_id": {
+                        "type": "STRING",
+                        "description": "Optional committed transaction ID (defaults to active session transaction).",
+                    },
+                    "proposed_cash_received": {
+                        "type": "NUMBER",
+                        "description": "Corrected cash received amount in INR (>= 0).",
+                    },
+                    "proposed_return_amount": {
+                        "type": "NUMBER",
+                        "description": "Corrected return amount in INR (>= 0).",
+                    },
+                    "proposed_return_type": {
+                        "type": "STRING",
+                        "enum": ["none", "product_return", "damaged_goods"],
+                        "description": "Corrected return category.",
+                    },
+                    "reason": {
+                        "type": "STRING",
+                        "description": "Clear reason why the already-committed transaction needs correction.",
+                    },
+                    "proposed_notes": {
+                        "type": "STRING",
+                        "description": "Optional updated notes.",
+                    },
+                },
+                "required": ["proposed_cash_received", "proposed_return_amount", "proposed_return_type", "reason"],
             },
         },
     ]

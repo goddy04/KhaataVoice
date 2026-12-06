@@ -235,6 +235,17 @@ export interface HITLException {
   retailer_id: string;
   representative_id: string;
   assigned_manager_id: string;
+  exception_type?: string;
+  proposed_amendment?: {
+    current_cash_received: string;
+    current_return_amount: string;
+    current_return_type: string;
+    current_erp_transaction_id: string;
+    proposed_cash_received: string;
+    proposed_return_amount: string;
+    proposed_return_type: string;
+    proposed_notes?: string | null;
+  } | null;
   exception_reason: string;
   approval_status: ApprovalStatus;
   manager_comment: string | null;
@@ -642,6 +653,61 @@ export interface UnitEconomicsResponse {
   volume_projections: VolumeProjectionRow[];
   assumptions: CostAssumptions;
   transparency_disclosures: string[];
+  generated_at: string;
+}
+
+export interface CloudTelemetryResponse {
+  distributor_id: string;
+  persistence_mode: string;
+  google_cloud_project: string;
+  pricing_mode: string;
+  vertex_ai_live: {
+    status: string;
+    measurement_type: string;
+    model: string;
+    location: string;
+    total_sessions: number;
+    sessions_with_telemetry: number;
+    total_audio_input_seconds: number;
+    total_audio_output_seconds: number;
+    total_audio_minutes: number;
+    total_input_tokens: number;
+    total_output_tokens: number;
+    total_tokens: number;
+    total_turns_completed: number;
+    total_tool_calls: number;
+    total_barge_in_interruptions: number;
+    total_retries: number;
+    total_measured_cost_usd: string;
+    total_measured_cost_inr: string;
+    applied_rates_per_1m_usd: {
+      text_input: string;
+      audio_input: string;
+      text_output: string;
+      audio_output: string;
+    };
+  };
+  bigquery_live: {
+    status: string;
+    measurement_type: string;
+    project: string;
+    dataset: string;
+    location?: string;
+    recent_jobs_sampled: number;
+    query_jobs_count?: number;
+    total_bytes_processed: number;
+    total_bytes_billed: number;
+    total_mb_billed: number;
+    estimated_query_cost_usd: string;
+    pricing_note: string;
+  };
+  firestore_operational: {
+    database: string;
+    users_count: number;
+    sessions_count: number;
+    transactions_count: number;
+    policies_count: number;
+  };
   generated_at: string;
 }
 

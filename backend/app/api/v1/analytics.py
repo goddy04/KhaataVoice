@@ -20,6 +20,7 @@ from app.core.exceptions import PersistenceError
 from app.models.entities import User
 from app.security.dependencies import require_permissions
 from app.security.rbac import Permission
+from app.services.cloud_telemetry_service import CloudTelemetryService
 from app.services.unit_economics_service import UnitEconomicsService
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["Analytics & Unit Economics"])
@@ -110,3 +111,18 @@ def analytics_unit_economics(
         start_time=start_time,
         end_time=end_time,
     )
+
+
+@router.get(
+    "/cloud-telemetry",
+    summary="Automatic live GCP cloud usage (Vertex AI all-sessions telemetry + BigQuery Jobs bytes billed)",
+)
+def analytics_cloud_telemetry(
+    request: Request,
+    user: User = Depends(require_permissions(Permission.ANALYTICS_READ_SUMMARY)),
+) -> dict[str, Any]:
+    persistence = getattr(request.app.state, "persistence", None)
+    if persistence is None:
+        raise PersistenceError("Persistence layer is unavailable")
+    svc = CloudTelemetryService(persistence=persistence, settings=request.app.state.settings)
+    return svc.get_cloud_telemetry(user=user)

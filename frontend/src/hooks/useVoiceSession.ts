@@ -174,7 +174,7 @@ export function useVoiceSession(options: UseVoiceSessionOptions = {}) {
       const erp = data.erp_result as ERPPostingResult | undefined;
       if (txn) setTransaction(txn);
       if (erp) setErpResult(erp);
-    } else if (toolName === "escalate_hitl") {
+    } else if (toolName === "escalate_hitl" || toolName === "request_committed_amendment") {
       setHitlException(data as unknown as HITLException);
     }
   }, []);

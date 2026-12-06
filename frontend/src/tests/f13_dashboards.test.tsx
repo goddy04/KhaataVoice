@@ -305,6 +305,50 @@ describe("F13 Enterprise Management Dashboards (HITL, Admin, Audit, Unit Economi
             by_model: [],
           });
         }
+        if (url.endsWith("/api/v1/analytics/cloud-telemetry")) {
+          return mockJson({
+            distributor_id: "dist_01",
+            persistence_mode: "GCP_LIVE",
+            google_cloud_project: "khaatavoice-prod",
+            pricing_mode: "AUTO_BUILT_IN_PUBLISHED_GCP_RATES",
+            vertex_ai_live: {
+              status: "live",
+              measurement_type: "MEASURED",
+              model: "gemini-live-2.5-flash-native-audio",
+              location: "us-central1",
+              total_sessions: 15,
+              sessions_with_telemetry: 12,
+              total_audio_input_seconds: 1200.0,
+              total_audio_output_seconds: 600.0,
+              total_audio_minutes: 30.0,
+              total_input_tokens: 80000,
+              total_output_tokens: 25000,
+              total_tokens: 105000,
+              total_turns_completed: 120,
+              total_tool_calls: 60,
+              total_barge_in_interruptions: 10,
+              total_retries: 0,
+              total_measured_cost_usd: "0.350000",
+              total_measured_cost_inr: "29.40",
+              applied_rates_per_1m_usd: { text_input: "0.50", audio_input: "3.00", text_output: "2.00", audio_output: "12.00" },
+            },
+            bigquery_live: {
+              status: "live",
+              measurement_type: "MEASURED",
+              project: "khaatavoice-prod",
+              dataset: "khaatavoice_audit",
+              recent_jobs_sampled: 42,
+              query_jobs_count: 42,
+              total_bytes_processed: 10485760,
+              total_bytes_billed: 10485760,
+              total_mb_billed: 10.0,
+              estimated_query_cost_usd: "0.000060",
+              pricing_note: "Priced at $6.25/TiB",
+            },
+            firestore_operational: { database: "(default)", users_count: 4, sessions_count: 15, transactions_count: 10, policies_count: 2 },
+            generated_at: "2026-12-06T03:00:00Z",
+          });
+        }
         if (url.startsWith("/api/v1/analytics/unit-economics")) {
           return mockJson({
             distributor_id: "dist_01",
@@ -384,7 +428,8 @@ describe("F13 Enterprise Management Dashboards (HITL, Admin, Audit, Unit Economi
 
     // Navigate to Unit Economics Dashboard via sidebar
     await user.click(screen.getByRole("link", { name: /unit economics/i }));
-    expect(await screen.findByText(/basis: observed bigquery records/i)).toBeInTheDocument();
+    expect(await screen.findByText(/live google cloud usage/i)).toBeInTheDocument();
+    expect(screen.getByText(/basis: observed bigquery records/i)).toBeInTheDocument();
     expect(screen.getByText(/88.33% reduction/i)).toBeInTheDocument();
     expect(screen.getByText(/1,000\/day/i)).toBeInTheDocument();
 

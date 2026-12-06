@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
+import xmlrpc.client
 
 import httpx
 import pytest
@@ -138,6 +139,7 @@ class _FakeOdooObject:
             journals = [
                 {"id": 1, "name": "Sales", "type": "sale"},
                 {"id": 6, "name": "Bank", "type": "bank"},
+                {"id": 8, "name": "Cash", "type": "cash"},
             ]
             return [j for j in journals if j["type"] in types]
 
@@ -151,8 +153,12 @@ class _FakeOdooObject:
             if method == "search_read":
                 domain = args[0]
                 for clause in domain:
-                    if isinstance(clause, list) and clause[0] == "memo" and clause[1] == "=":
-                        return [p for p in self.payments if p.get("memo") == clause[2]]
+                    if isinstance(clause, list) and clause[0] == "memo":
+                        if clause[1] == "=":
+                            return [p for p in self.payments if p.get("memo") == clause[2]]
+                        if clause[1] == "=like":
+                            needle = str(clause[2]).strip("%")
+                            return [p for p in self.payments if needle in str(p.get("memo") or "")]
                     if isinstance(clause, list) and clause[0] == "partner_id":
                         return [p for p in self.payments if p["partner_id"] == clause[2]]
                 return list(self.payments)
@@ -164,24 +170,53 @@ class _FakeOdooObject:
                 self.payments.append(
                     {
                         "id": pid,
-                        "name": f"PBNK1/2026/{pid:05d}",
+                        "name": f"PCSH1/2026/{pid:05d}" if vals.get("journal_id") == 8 else f"PBNK1/2026/{pid:05d}",
+                        "journal_id": vals.get("journal_id", 6),
                         "partner_id": vals["partner_id"],
                         "amount": vals["amount"],
                         "currency_id": [20, "INR"],
                         "state": "draft",
                         "date": "2026-12-05",
                         "memo": vals["memo"],
+                        "_applied_credit_delta": 0.0,
                     }
                 )
                 return pid
             if method == "action_post":
                 pay_id = args[0][0]
                 for p in self.payments:
-                    if p["id"] == pay_id:
-                        p["state"] = "in_process"
+                    if p["id"] == pay_id and p["state"] == "draft":
+                        p["state"] = "paid" if p.get("journal_id") == 8 else "in_process"
                         for partner in self.partners:
                             if partner["id"] == p["partner_id"]:
-                                partner["credit"] = max(0.0, partner["credit"] - p["amount"])
+                                before = partner["credit"]
+                                partner["credit"] = max(0.0, before - p["amount"])
+                                p["_applied_credit_delta"] = before - partner["credit"]
+                return True
+            if method == "action_draft":
+                pay_id = args[0][0]
+                for p in self.payments:
+                    if p["id"] == pay_id and p["state"] != "draft":
+                        delta = float(p.get("_applied_credit_delta") or 0.0)
+                        if delta > 0:
+                            for partner in self.partners:
+                                if partner["id"] == p["partner_id"]:
+                                    partner["credit"] += delta
+                        p["_applied_credit_delta"] = 0.0
+                        p["state"] = "draft"
+                # Simulate Odoo 19.0 XML-RPC marshaling Fault when void action returns None
+                raise xmlrpc.client.Fault(1, "TypeError: cannot marshal None unless allow_none is enabled")
+            if method == "action_cancel":
+                pay_id = args[0][0]
+                for p in self.payments:
+                    if p["id"] == pay_id:
+                        p["state"] = "canceled"
+                return True
+            if method == "write":
+                ids, vals = args[0], args[1]
+                for p in self.payments:
+                    if p["id"] in ids:
+                        p.update(vals)
                 return True
             if method == "read":
                 ids = args[0]
@@ -191,12 +226,20 @@ class _FakeOdooObject:
             if method == "search_read":
                 domain = args[0]
                 for clause in domain:
-                    if isinstance(clause, list) and clause[0] == "ref" and clause[1] == "=":
-                        return [
-                            m
-                            for m in self.moves
-                            if m.get("ref") == clause[2] and m.get("move_type") == "out_refund"
-                        ]
+                    if isinstance(clause, list) and clause[0] == "ref":
+                        if clause[1] == "=":
+                            return [
+                                m
+                                for m in self.moves
+                                if m.get("ref") == clause[2] and m.get("move_type") == "out_refund"
+                            ]
+                        if clause[1] == "=like":
+                            needle = str(clause[2]).strip("%")
+                            return [
+                                m
+                                for m in self.moves
+                                if needle in str(m.get("ref") or "") and m.get("move_type") == "out_refund"
+                            ]
                 partner_filter = next(
                     (c[2] for c in domain if isinstance(c, list) and c[0] == "partner_id"), None
                 )
@@ -222,17 +265,49 @@ class _FakeOdooObject:
                         "invoice_date": "2026-12-05",
                         "date": "2026-12-05",
                         "ref": vals["ref"],
+                        "invoice_line_ids": [mid * 10 + 1],
+                        "_applied_credit_delta": 0.0,
                     }
                 )
                 return mid
             if method == "action_post":
                 move_id = args[0][0]
                 for m in self.moves:
-                    if m["id"] == move_id:
+                    if m["id"] == move_id and m["state"] == "draft":
                         m["state"] = "posted"
                         for partner in self.partners:
                             if partner["id"] == m["partner_id"][0]:
-                                partner["credit"] = max(0.0, partner["credit"] - m["amount_total"])
+                                before = partner["credit"]
+                                partner["credit"] = max(0.0, before - m["amount_total"])
+                                m["_applied_credit_delta"] = before - partner["credit"]
+                return True
+            if method == "button_draft":
+                move_id = args[0][0]
+                for m in self.moves:
+                    if m["id"] == move_id and m["state"] != "draft":
+                        delta = float(m.get("_applied_credit_delta") or 0.0)
+                        if delta > 0:
+                            for partner in self.partners:
+                                if partner["id"] == m["partner_id"][0]:
+                                    partner["credit"] += delta
+                        m["_applied_credit_delta"] = 0.0
+                        m["state"] = "draft"
+                raise xmlrpc.client.Fault(1, "TypeError: cannot marshal None unless allow_none is enabled")
+            if method == "button_cancel":
+                move_id = args[0][0]
+                for m in self.moves:
+                    if m["id"] == move_id:
+                        m["state"] = "cancel"
+                return True
+            if method == "write":
+                ids, vals = args[0], args[1]
+                for m in self.moves:
+                    if m["id"] in ids:
+                        if "ref" in vals:
+                            m["ref"] = vals["ref"]
+                        for cmd in vals.get("invoice_line_ids") or []:
+                            if len(cmd) == 3 and isinstance(cmd[2], dict) and "price_unit" in cmd[2]:
+                                m["amount_total"] = float(cmd[2]["price_unit"])
                 return True
             if method == "read":
                 ids = args[0]
@@ -298,17 +373,19 @@ def test_odoo_adapter_retailer_lookup_and_ledger_status() -> None:
 def test_odoo_adapter_idempotent_payment_and_return_posting() -> None:
     adapter, fake_obj = _make_adapter()
 
-    # Post payment -> balance drops from 18,500 to 8,500
+    # Post payment -> balance drops from 18,500 to 8,500, Cash journal marks Paid & stores reason in Memo
     res1 = adapter.post_payment(
         retailer_identifier="KV-RET-001",
         amount=Decimal("10000.00"),
         idempotency_key="idem_pay_001",
+        notes="Partial cash collection against overdue invoice",
     )
     assert res1.success is True
     assert res1.duplicate_prevented is False
     assert res1.erp_transaction_id.startswith("PAY:")
+    assert res1.status == "paid"
     assert res1.updated_outstanding_balance == Decimal("8500.00")
-    assert fake_obj.create_calls[0][1]["memo"] == "KV:idem_pay_001"
+    assert fake_obj.create_calls[0][1]["memo"] == "Partial cash collection against overdue invoice | KV:idem_pay_001"
 
     # Replay same idempotency_key -> duplicate prevented, NO second create() call, balance unchanged
     res1_dup = adapter.post_payment(
@@ -361,6 +438,47 @@ def test_odoo_adapter_idempotent_payment_and_return_posting() -> None:
     assert status.record_type == "COMBINED"
     assert status.amount == Decimal("3500.00")
     assert status.state == "posted"
+
+
+def test_odoo_adapter_in_place_amendment_updates_existing_row_without_duplicate() -> None:
+    adapter, fake_obj = _make_adapter()
+
+    # Initial combined posting: ₹10,000 cash + ₹2,000 return (balance 18,500 -> 6,500)
+    comb = adapter.post_combined_transaction(
+        retailer_identifier="KV-RET-001",
+        cash_amount=Decimal("10000.00"),
+        return_amount=Decimal("2000.00"),
+        return_type=ReturnType.DAMAGED_GOODS,
+        idempotency_key="idem_amend_orig",
+    )
+    assert comb.updated_outstanding_balance == Decimal("6500.00")
+    assert len(fake_obj.payments) == 1
+    assert len([m for m in fake_obj.moves if m["move_type"] == "out_refund"]) == 1
+
+    # Manager-approved amendment in-place: ₹2,000 cash + ₹500 return (balance 18,500 - 2,500 = 16,000)
+    amended = adapter.amend_committed_transaction(
+        retailer_identifier="KV-RET-001",
+        existing_erp_transaction_id=comb.erp_transaction_id,
+        new_cash_amount=Decimal("2000.00"),
+        new_return_amount=Decimal("500.00"),
+        new_return_type=ReturnType.DAMAGED_GOODS,
+        idempotency_key="idem_amend_orig",
+        notes="Rep entered extra zero",
+    )
+    assert amended.success is True
+    assert amended.status == "amended"
+    assert amended.erp_transaction_id == comb.erp_transaction_id
+    assert amended.updated_outstanding_balance == Decimal("16000.00")
+    # Exact same rows modified in-place; ZERO duplicate payments or credit notes created
+    assert len(fake_obj.payments) == 1
+    assert fake_obj.payments[0]["amount"] == 2000.0
+    assert fake_obj.payments[0]["state"] == "paid"
+    assert "Rep entered extra zero" in fake_obj.payments[0]["memo"]
+    refunds = [m for m in fake_obj.moves if m["move_type"] == "out_refund"]
+    assert len(refunds) == 1
+    assert refunds[0]["amount_total"] == 500.0
+    assert refunds[0]["state"] == "posted"
+    assert "Rep entered extra zero" in refunds[0]["ref"]
 
 
 def test_odoo_adapter_reports_failures_as_erp_integration_error() -> None:

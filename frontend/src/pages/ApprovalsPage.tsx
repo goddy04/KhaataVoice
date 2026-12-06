@@ -223,9 +223,56 @@ export const ApprovalsPage: React.FC = () => {
                 <div className="alert alert-warning">
                   <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 2 }} />
                   <div>
-                    <strong>Policy Violation ({detail.exception.policy_id}):</strong> {detail.exception.exception_reason}
+                    <strong>
+                      {detail.exception.exception_type === "POST_COMMIT_AMENDMENT"
+                        ? "Post-Commit Amendment Request"
+                        : `Policy Violation (${detail.exception.policy_id})`}
+                      :
+                    </strong>{" "}
+                    {detail.exception.exception_reason}
                   </div>
                 </div>
+
+                {/* Side-by-Side Diff for Post-Commit Amendment Requests */}
+                {detail.exception.exception_type === "POST_COMMIT_AMENDMENT" && detail.exception.proposed_amendment && (
+                  <div
+                    style={{
+                      border: "1px solid #93c5fd",
+                      borderRadius: "var(--radius-md)",
+                      padding: 12,
+                      background: "#eff6ff",
+                    }}
+                    className="stack-sm"
+                  >
+                    <strong style={{ color: "var(--color-info)" }}>
+                      Proposed In-Place Correction (Odoo Doc:{" "}
+                      <span className="mono">{detail.exception.proposed_amendment.current_erp_transaction_id}</span>)
+                    </strong>
+                    <div className="row-between" style={{ fontSize: "0.88rem" }}>
+                      <span>Cash Received</span>
+                      <strong>
+                        {formatINR(detail.exception.proposed_amendment.current_cash_received)} →{" "}
+                        <span style={{ color: "var(--color-primary)" }}>
+                          {formatINR(detail.exception.proposed_amendment.proposed_cash_received)}
+                        </span>
+                      </strong>
+                    </div>
+                    <div className="row-between" style={{ fontSize: "0.88rem" }}>
+                      <span>Return Amount</span>
+                      <strong>
+                        {formatINR(detail.exception.proposed_amendment.current_return_amount)} →{" "}
+                        <span style={{ color: "var(--color-primary)" }}>
+                          {formatINR(detail.exception.proposed_amendment.proposed_return_amount)}
+                        </span>{" "}
+                        ({detail.exception.proposed_amendment.proposed_return_type.replace(/_/g, " ")})
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: "0.78rem", color: "var(--color-text-secondary)" }}>
+                      Approving resets &amp; updates this exact Odoo payment/credit note and KhaataVoice row in-place
+                      (no duplicate entry created). Rejecting leaves the committed record untouched.
+                    </div>
+                  </div>
+                )}
 
                 {/* Proposed Transaction */}
                 {detail.transaction && (
@@ -316,18 +363,20 @@ export const ApprovalsPage: React.FC = () => {
                         />
                       </div>
 
-                      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.86rem" }}>
-                        <input
-                          type="checkbox"
-                          checked={autoCommit}
-                          onChange={(e) => setAutoCommit(e.target.checked)}
-                          disabled={submitting}
-                        />
-                        <span>
-                          Auto-commit to live Odoo ERP immediately on approval (requires active rep confirmation;
-                          defaults to off)
-                        </span>
-                      </label>
+                      {detail.exception.exception_type !== "POST_COMMIT_AMENDMENT" && (
+                        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.86rem" }}>
+                          <input
+                            type="checkbox"
+                            checked={autoCommit}
+                            onChange={(e) => setAutoCommit(e.target.checked)}
+                            disabled={submitting}
+                          />
+                          <span>
+                            Auto-commit to live Odoo ERP immediately on approval (requires active rep confirmation;
+                            defaults to off)
+                          </span>
+                        </label>
+                      )}
 
                       <div className="row-gap">
                         <button
@@ -337,7 +386,11 @@ export const ApprovalsPage: React.FC = () => {
                           onClick={() => handleDecision("approve")}
                         >
                           <CheckCircle2 size={16} />
-                          {submitting ? "Processing..." : "Approve Exception"}
+                          {submitting
+                            ? "Processing..."
+                            : detail.exception.exception_type === "POST_COMMIT_AMENDMENT"
+                              ? "Approve & Update Actual Odoo Record"
+                              : "Approve Exception"}
                         </button>
                         <button
                           type="button"

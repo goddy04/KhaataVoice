@@ -80,8 +80,8 @@ async def test_governed_agent_loop_read_confirm_act_and_close(tmp_path: Path) ->
             # Verify Gemini tool declarations endpoint
             r_tools = await client.get("/api/v1/agent/tools", headers=rep_h)
             assert r_tools.status_code == 200
-            assert r_tools.json()["count"] == 6
-            assert len(get_gemini_tool_declarations()) == 6
+            assert r_tools.json()["count"] == 7
+            assert len(get_gemini_tool_declarations()) == 7
 
             # 1. Start session -> IDLE
             r_ses = await client.post("/api/v1/agent/sessions", headers=rep_h, json={"channel": "web_audio_pwa"})
@@ -464,3 +464,205 @@ async def test_gateway_security_blocks_unauthorized_tools_hijack_expiry_and_time
                 json={"event_type": "STATE_TRANSITION", "target_state": "LISTENING"},
             )
             assert r_exp.status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# 4. Post-Commit Immutability & Manager-Approved In-Place Amendment (₹20K -> ₹2K)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_post_commit_immutability_and_manager_approved_in_place_amendment(tmp_path: Path) -> None:
+    db_file = tmp_path / "f07_amendment.db"
+    _seed_user(db_file, email="rep@dist.in", role=UserRole.FIELD_REPRESENTATIVE, retailers=["KV-RET-001"])
+    mgr = _seed_user(db_file, email="mgr@dist.in", role=UserRole.SALES_MANAGER)
+    _seed_user(db_file, email="aud@dist.in", role=UserRole.AUDITOR)
+
+    adapter, fake_obj = _make_adapter()
+    # Give Kumar Stores ₹30,000 initial balance so ₹20,000 -> ₹2,000 balance math is exact
+    fake_obj.partners[0]["credit"] = 30000.0
+
+    cfg = Settings(
+        _env_file=None,
+        data_backend="sqlite",
+        sqlite_db_path=str(db_file),
+        jwt_secret_key="f07-amend-secret-key-at-least-32-bytes-long",
+    )
+    app = create_app(settings=cfg, erp_override=adapter)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            rep_h = await _login(client, "rep@dist.in")
+            mgr_h = await _login(client, "mgr@dist.in")
+            aud_h = await _login(client, "aud@dist.in")
+
+            # 1. Rep commits ₹20,000 cash via Voice Gateway -> COMPLETED (PAY:100, balance 30,000 -> 10,000)
+            ses_id = (await client.post("/api/v1/agent/sessions", headers=rep_h, json={})).json()["id"]
+            r_dr = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {
+                        "retailer_id": "KV-RET-001",
+                        "cash_received": 20000,
+                        "return_amount": 0,
+                        "return_type": "none",
+                    },
+                },
+            )
+            txn_id = r_dr.json()["tool_result"]["data"]["transaction"]["id"]
+            await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={"event_type": "TOOL_CALL", "tool_name": "check_policy", "arguments": {}},
+            )
+            conf_id = (
+                await client.post(
+                    f"/api/v1/agent/sessions/{ses_id}/events",
+                    headers=rep_h,
+                    json={
+                        "event_type": "TOOL_CALL",
+                        "tool_name": "record_confirmation",
+                        "arguments": {"confirmation_text": "₹20,000 cash from Kumar Stores", "expected_version": 1},
+                    },
+                )
+            ).json()["tool_result"]["data"]["confirmation"]["id"]
+            r_cmt = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "commit_txn",
+                    "arguments": {"transaction_id": txn_id, "confirmation_id": conf_id},
+                },
+            )
+            assert r_cmt.status_code == 200
+            orig_erp_id = r_cmt.json()["tool_result"]["data"]["erp_result"]["erp_transaction_id"]
+            assert len(fake_obj.payments) == 1
+            assert fake_obj.payments[0]["amount"] == 20000.0
+            assert fake_obj.partners[0]["credit"] == 10000.0
+
+            # 2. Rep says "Wait, it wasn't 20K, it was 2K!"
+            # Calling draft_or_update_transaction WITHOUT start_new_transaction=True MUST BE BLOCKED (409)
+            # and MUST NOT silently append a second payment!
+            r_blocked = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {
+                        "retailer_id": "KV-RET-001",
+                        "cash_received": 2000,
+                        "return_amount": 0,
+                        "return_type": "none",
+                    },
+                },
+            )
+            assert r_blocked.status_code == 409
+            assert "request_committed_amendment" in r_blocked.json()["error"]["message"]
+            assert len(fake_obj.payments) == 1  # Zero duplicate Odoo payments!
+
+            # 3. Rep raises Manager-Approved Post-Commit Amendment via Voice Tool
+            r_req = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "request_committed_amendment",
+                    "arguments": {
+                        "proposed_cash_received": 2000,
+                        "proposed_return_amount": 0,
+                        "proposed_return_type": "none",
+                        "reason": "Entered 20,000 by mistake; actual cash collected was 2,000",
+                    },
+                },
+            )
+            assert r_req.status_code == 200
+            assert r_req.json()["session"]["session_status"] == "AWAITING_MANAGER_APPROVAL"
+            exc_data = r_req.json()["tool_result"]["data"]
+            assert exc_data["exception_type"] == "POST_COMMIT_AMENDMENT"
+            assert exc_data["assigned_manager_id"] == mgr.id
+            assert exc_data["proposed_amendment"]["proposed_cash_received"] == "2000.00"
+            exc1_id = exc_data["id"]
+
+            # Committed transaction is STILL untouched at ₹20,000 until manager acts
+            assert fake_obj.payments[0]["amount"] == 20000.0
+
+            # 4. Manager REJECTS first request -> original ₹20,000 record MUST stay COMPLETED & untouched!
+            r_rej = await client.post(
+                f"/api/v1/approvals/{exc1_id}/reject",
+                headers=mgr_h,
+                json={"comment": "Need confirmation photo of receipt first"},
+            )
+            assert r_rej.status_code == 200
+            assert r_rej.json()["exception"]["approval_status"] == "REJECTED"
+            assert r_rej.json()["transaction"]["transaction_status"] == "COMPLETED"
+            assert Decimal(r_rej.json()["transaction"]["cash_received"]) == Decimal("20000.00")
+            assert fake_obj.payments[0]["amount"] == 20000.0
+
+            # 5. Rep resubmits amendment via UI REST endpoint -> Manager APPROVES!
+            r_ui_req = await client.post(
+                "/api/v1/approvals/amendment-request",
+                headers=rep_h,
+                json={
+                    "transaction_id": txn_id,
+                    "proposed_cash_received": "2000.00",
+                    "proposed_return_amount": "0.00",
+                    "proposed_return_type": "none",
+                    "reason": "Receipt verified; actual cash was ₹2,000",
+                },
+            )
+            assert r_ui_req.status_code == 201
+            exc2_id = r_ui_req.json()["id"]
+
+            r_app = await client.post(
+                f"/api/v1/approvals/{exc2_id}/approve",
+                headers=mgr_h,
+                json={"comment": "Verified receipt, amending actual ERP row to ₹2,000"},
+            )
+            assert r_app.status_code == 200
+            app_body = r_app.json()
+            assert app_body["exception"]["approval_status"] == "APPROVED"
+            assert app_body["transaction"]["id"] == txn_id
+            assert app_body["transaction"]["transaction_status"] == "COMPLETED"
+            assert Decimal(app_body["transaction"]["cash_received"]) == Decimal("2000.00")
+            assert app_body["transaction"]["transaction_version"] == 2
+            assert app_body["transaction"]["external_erp_transaction_id"] == orig_erp_id
+
+            # Verify exact same Odoo payment row updated in-place as Paid, notes synced to Odoo Memo, & balance 10,000 -> 28,000!
+            assert len(fake_obj.payments) == 1
+            assert fake_obj.payments[0]["amount"] == 2000.0
+            assert fake_obj.payments[0]["state"] == "paid"
+            assert "Verified receipt" in (app_body["transaction"]["notes"] or "")
+            assert "Verified receipt" in fake_obj.payments[0]["memo"]
+            assert fake_obj.partners[0]["credit"] == 28000.0
+
+            # Verify audit trail recorded COMMITTED_TRANSACTION_AMENDED + hash chain intact!
+            aud_amend = await client.get(
+                "/api/v1/audit/events?event_type=COMMITTED_TRANSACTION_AMENDED", headers=aud_h
+            )
+            assert aud_amend.json()["count"] == 1
+            assert (await client.get("/api/v1/audit/verify", headers=aud_h)).json()["intact"] is True
+
+            # 6. Explicitly starting a brand-new collection with start_new_transaction=True DOES work!
+            r_new = await client.post(
+                f"/api/v1/agent/sessions/{ses_id}/events",
+                headers=rep_h,
+                json={
+                    "event_type": "TOOL_CALL",
+                    "tool_name": "draft_or_update_transaction",
+                    "arguments": {
+                        "retailer_id": "KV-RET-001",
+                        "cash_received": 1500,
+                        "return_amount": 0,
+                        "return_type": "none",
+                        "start_new_transaction": True,
+                    },
+                },
+            )
+            assert r_new.status_code == 200
+            assert r_new.json()["tool_result"]["data"]["action"] == "created"
+            assert r_new.json()["tool_result"]["data"]["transaction"]["id"] != txn_id

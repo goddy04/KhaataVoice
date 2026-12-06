@@ -30,6 +30,7 @@ from app.agent.tool_schemas import (
     EscalateHITLArgs,
     GetRetailerLedgerArgs,
     RecordConfirmationArgs,
+    RequestCommittedAmendmentArgs,
     ToolExecutionResult,
 )
 from app.core.config import Settings
@@ -162,9 +163,25 @@ class GovernanceAgentGateway:
             if session.current_transaction_id
             else None
         )
+        # Hard guard: NEVER silently append a second payment when the active transaction is already COMPLETED!
+        if (
+            existing_txn is not None
+            and existing_txn.transaction_status in TERMINAL_OR_LOCKED_STATUSES
+            and not args.start_new_transaction
+        ):
+            raise InvalidStateTransitionError(
+                f"Transaction '{existing_txn.id}' (Cash ₹{existing_txn.cash_received}, "
+                f"Return ₹{existing_txn.return_amount}, ERP '{existing_txn.external_erp_transaction_id}') "
+                f"is ALREADY {existing_txn.transaction_status.value} and cannot be edited directly. "
+                "Do NOT create a duplicate transaction. Call request_committed_amendment(...) to submit "
+                "a Sales Manager approval request to update the actual record, or pass start_new_transaction=true "
+                "ONLY if the representative wants to log a completely separate new collection."
+            )
+
         can_update_existing = (
             existing_txn is not None
             and existing_txn.transaction_status not in TERMINAL_OR_LOCKED_STATUSES
+            and not args.start_new_transaction
             and (args.retailer_id is None or args.retailer_id == existing_txn.retailer_id)
         )
 
@@ -352,6 +369,35 @@ class GovernanceAgentGateway:
         )
         return session, exc.model_dump(mode="json")
 
+    def _handle_request_committed_amendment(
+        self, session: AgentSession, actor: User, args: RequestCommittedAmendmentArgs
+    ) -> tuple[AgentSession, dict[str, Any]]:
+        txn_id = args.transaction_id or session.current_transaction_id
+        if not txn_id:
+            raise InvalidStateTransitionError("No committed transaction found to amend")
+
+        exc = self._hitl.request_committed_amendment(
+            transaction_id=txn_id,
+            actor=actor,
+            proposed_cash_received=args.proposed_cash_received,
+            proposed_return_amount=args.proposed_return_amount,
+            proposed_return_type=args.proposed_return_type,
+            reason=args.reason,
+            proposed_notes=args.proposed_notes,
+            actor_type=ActorType.AGENT,
+        )
+        session = self._sessions.transition_state(
+            session=session,
+            new_state=SessionState.AWAITING_MANAGER_APPROVAL,
+            metadata_updates={
+                "approval_status": exc.approval_status.value,
+                "hitl_exception_id": exc.id,
+                "assigned_manager_id": exc.assigned_manager_id,
+                "exception_type": exc.exception_type,
+            },
+        )
+        return session, exc.model_dump(mode="json")
+
     def _dispatch_validated(
         self, session: AgentSession, actor: User, tool_name: str, parsed_args: Any
     ) -> tuple[AgentSession, dict[str, Any]]:
@@ -367,6 +413,8 @@ class GovernanceAgentGateway:
             return self._handle_commit_txn(session, actor, parsed_args)
         if tool_name == "escalate_hitl":
             return self._handle_escalate_hitl(session, actor, parsed_args)
+        if tool_name == "request_committed_amendment":
+            return self._handle_request_committed_amendment(session, actor, parsed_args)
         raise ToolNotAllowedError(tool_name)
 
     # ------------------------------------------------- Governed Entry Point
