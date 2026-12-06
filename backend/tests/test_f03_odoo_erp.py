@@ -171,17 +171,44 @@ class _FakeOdooObject:
                         "state": "draft",
                         "date": "2026-12-05",
                         "memo": vals["memo"],
+                        "_applied_credit_delta": 0.0,
                     }
                 )
                 return pid
             if method == "action_post":
                 pay_id = args[0][0]
                 for p in self.payments:
-                    if p["id"] == pay_id:
+                    if p["id"] == pay_id and p["state"] == "draft":
                         p["state"] = "in_process"
                         for partner in self.partners:
                             if partner["id"] == p["partner_id"]:
-                                partner["credit"] = max(0.0, partner["credit"] - p["amount"])
+                                before = partner["credit"]
+                                partner["credit"] = max(0.0, before - p["amount"])
+                                p["_applied_credit_delta"] = before - partner["credit"]
+                return True
+            if method == "action_draft":
+                pay_id = args[0][0]
+                for p in self.payments:
+                    if p["id"] == pay_id and p["state"] != "draft":
+                        delta = float(p.get("_applied_credit_delta") or 0.0)
+                        if delta > 0:
+                            for partner in self.partners:
+                                if partner["id"] == p["partner_id"]:
+                                    partner["credit"] += delta
+                        p["_applied_credit_delta"] = 0.0
+                        p["state"] = "draft"
+                return True
+            if method == "action_cancel":
+                pay_id = args[0][0]
+                for p in self.payments:
+                    if p["id"] == pay_id:
+                        p["state"] = "canceled"
+                return True
+            if method == "write":
+                ids, vals = args[0], args[1]
+                for p in self.payments:
+                    if p["id"] in ids:
+                        p.update(vals)
                 return True
             if method == "read":
                 ids = args[0]
@@ -222,17 +249,47 @@ class _FakeOdooObject:
                         "invoice_date": "2026-12-05",
                         "date": "2026-12-05",
                         "ref": vals["ref"],
+                        "invoice_line_ids": [mid * 10 + 1],
+                        "_applied_credit_delta": 0.0,
                     }
                 )
                 return mid
             if method == "action_post":
                 move_id = args[0][0]
                 for m in self.moves:
-                    if m["id"] == move_id:
+                    if m["id"] == move_id and m["state"] == "draft":
                         m["state"] = "posted"
                         for partner in self.partners:
                             if partner["id"] == m["partner_id"][0]:
-                                partner["credit"] = max(0.0, partner["credit"] - m["amount_total"])
+                                before = partner["credit"]
+                                partner["credit"] = max(0.0, before - m["amount_total"])
+                                m["_applied_credit_delta"] = before - partner["credit"]
+                return True
+            if method == "button_draft":
+                move_id = args[0][0]
+                for m in self.moves:
+                    if m["id"] == move_id and m["state"] != "draft":
+                        delta = float(m.get("_applied_credit_delta") or 0.0)
+                        if delta > 0:
+                            for partner in self.partners:
+                                if partner["id"] == m["partner_id"][0]:
+                                    partner["credit"] += delta
+                        m["_applied_credit_delta"] = 0.0
+                        m["state"] = "draft"
+                return True
+            if method == "button_cancel":
+                move_id = args[0][0]
+                for m in self.moves:
+                    if m["id"] == move_id:
+                        m["state"] = "cancel"
+                return True
+            if method == "write":
+                ids, vals = args[0], args[1]
+                for m in self.moves:
+                    if m["id"] in ids:
+                        for cmd in vals.get("invoice_line_ids") or []:
+                            if len(cmd) == 3 and isinstance(cmd[2], dict) and "price_unit" in cmd[2]:
+                                m["amount_total"] = float(cmd[2]["price_unit"])
                 return True
             if method == "read":
                 ids = args[0]
@@ -361,6 +418,45 @@ def test_odoo_adapter_idempotent_payment_and_return_posting() -> None:
     assert status.record_type == "COMBINED"
     assert status.amount == Decimal("3500.00")
     assert status.state == "posted"
+
+
+def test_odoo_adapter_in_place_amendment_updates_existing_row_without_duplicate() -> None:
+    adapter, fake_obj = _make_adapter()
+
+    # Initial combined posting: ₹10,000 cash + ₹2,000 return (balance 18,500 -> 6,500)
+    comb = adapter.post_combined_transaction(
+        retailer_identifier="KV-RET-001",
+        cash_amount=Decimal("10000.00"),
+        return_amount=Decimal("2000.00"),
+        return_type=ReturnType.DAMAGED_GOODS,
+        idempotency_key="idem_amend_orig",
+    )
+    assert comb.updated_outstanding_balance == Decimal("6500.00")
+    assert len(fake_obj.payments) == 1
+    assert len([m for m in fake_obj.moves if m["move_type"] == "out_refund"]) == 1
+
+    # Manager-approved amendment in-place: ₹2,000 cash + ₹500 return (balance 18,500 - 2,500 = 16,000)
+    amended = adapter.amend_committed_transaction(
+        retailer_identifier="KV-RET-001",
+        existing_erp_transaction_id=comb.erp_transaction_id,
+        new_cash_amount=Decimal("2000.00"),
+        new_return_amount=Decimal("500.00"),
+        new_return_type=ReturnType.DAMAGED_GOODS,
+        idempotency_key="idem_amend_orig",
+        notes="Rep entered extra zero",
+    )
+    assert amended.success is True
+    assert amended.status == "amended"
+    assert amended.erp_transaction_id == comb.erp_transaction_id
+    assert amended.updated_outstanding_balance == Decimal("16000.00")
+    # Exact same rows modified in-place; ZERO duplicate payments or credit notes created
+    assert len(fake_obj.payments) == 1
+    assert fake_obj.payments[0]["amount"] == 2000.0
+    assert fake_obj.payments[0]["state"] == "in_process"
+    refunds = [m for m in fake_obj.moves if m["move_type"] == "out_refund"]
+    assert len(refunds) == 1
+    assert refunds[0]["amount_total"] == 500.0
+    assert refunds[0]["state"] == "posted"
 
 
 def test_odoo_adapter_reports_failures_as_erp_integration_error() -> None:

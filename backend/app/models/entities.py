@@ -182,6 +182,8 @@ class HITLException(KhaataBaseModel):
     retailer_id: str = Field(..., min_length=1)
     representative_id: str = Field(..., min_length=1)
     assigned_manager_id: str = Field(..., min_length=1)
+    exception_type: str = Field(default="POLICY_VIOLATION", min_length=1, max_length=64)
+    proposed_amendment: dict[str, Any] | None = None
     exception_reason: str = Field(..., min_length=1)
     approval_status: ApprovalStatus = ApprovalStatus.PENDING
     manager_comment: str | None = None

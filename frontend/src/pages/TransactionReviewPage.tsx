@@ -50,6 +50,13 @@ export const TransactionReviewPage: React.FC = () => {
   const [confirmationText, setConfirmationText] = useState("");
   const [escalationReason, setEscalationReason] = useState("");
 
+  // Post-commit manager amendment request state (does NOT allow direct editing!)
+  const [showAmendForm, setShowAmendForm] = useState(false);
+  const [amendCash, setAmendCash] = useState("");
+  const [amendReturn, setAmendReturn] = useState("");
+  const [amendReturnType, setAmendReturnType] = useState<ReturnType>("none");
+  const [amendReason, setAmendReason] = useState("");
+
   const loadDetail = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -61,6 +68,9 @@ export const TransactionReviewPage: React.FC = () => {
       setEditReturn(detail.transaction.return_amount);
       setEditReturnType(detail.transaction.return_type);
       setEditNotes(detail.transaction.notes || "");
+      setAmendCash(detail.transaction.cash_received);
+      setAmendReturn(detail.transaction.return_amount);
+      setAmendReturnType(detail.transaction.return_type);
 
       try {
         const snap = await api.retailers.ledger(detail.transaction.retailer_id);
@@ -217,6 +227,36 @@ export const TransactionReviewPage: React.FC = () => {
     }
   };
 
+  const handleRequestAmendment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!txn) return;
+    if (amendReason.trim().length < 3) {
+      setError("Please enter a reason (at least 3 characters) for your Sales Manager.");
+      return;
+    }
+    setBusyAction("amend");
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const exc = await api.approvals.requestAmendment({
+        transaction_id: txn.id,
+        proposed_cash_received: Number(amendCash || 0).toFixed(2),
+        proposed_return_amount: Number(amendReturn || 0).toFixed(2),
+        proposed_return_type: Number(amendReturn || 0) > 0 ? amendReturnType : "none",
+        reason: amendReason.trim(),
+      });
+      setShowAmendForm(false);
+      setAmendReason("");
+      setSuccessMsg(
+        `Post-commit correction request (${exc.id}) sent to your Sales Manager. The committed Odoo record will only be updated once approved.`
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to submit amendment request.");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   return (
     <div className="stack-md">
       <div className="row-between">
@@ -234,15 +274,93 @@ export const TransactionReviewPage: React.FC = () => {
         <LoadingState message="Loading transaction details and live Odoo ledger..." />
       ) : !txn ? null : (
         <>
-          {/* Post-Commit Immutability Banner */}
+          {/* Post-Commit Immutability Banner + Manager-Approved Correction Request */}
           {txn.transaction_status === "COMPLETED" && (
-            <div className="alert alert-success" role="status">
-              <Lock size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-              <div>
-                <strong>Committed &amp; Immutable in Live Odoo ERP.</strong> Document reference:{" "}
-                <span className="mono">{txn.external_erp_transaction_id}</span> · Committed at{" "}
-                {formatDateTime(txn.committed_at)}. Direct edits are permanently locked.
+            <div className="stack-sm">
+              <div className="alert alert-success" role="status">
+                <Lock size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div style={{ flex: 1 }}>
+                  <strong>Committed &amp; Immutable in Live Odoo ERP.</strong> Document reference:{" "}
+                  <span className="mono">{txn.external_erp_transaction_id}</span> · Committed at{" "}
+                  {formatDateTime(txn.committed_at)}. Direct edits are permanently locked.
+                </div>
+                {isOwner && hasPermission("transaction:update:own") && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setShowAmendForm((v) => !v)}
+                  >
+                    {showAmendForm ? "Close Correction Request" : "Request Manager Correction"}
+                  </button>
+                )}
               </div>
+
+              {showAmendForm && (
+                <form onSubmit={handleRequestAmendment} className="card form-stack">
+                  <h3 className="card-title">Request Manager-Approved Post-Commit Amendment (HITL)</h3>
+                  <p className="card-subtitle">
+                    Submits a correction request to your Sales Manager. Upon approval, the exact Odoo payment/credit note
+                    and this transaction row are updated in-place with a full BigQuery audit trail.
+                  </p>
+                  <div className="form-row">
+                    <div className="form-field">
+                      <label htmlFor="amend-cash" className="form-label">Corrected Cash Received (INR)</label>
+                      <input
+                        id="amend-cash"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="form-input"
+                        value={amendCash}
+                        onChange={(e) => setAmendCash(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="amend-return" className="form-label">Corrected Return Amount (INR)</label>
+                      <input
+                        id="amend-return"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="form-input"
+                        value={amendReturn}
+                        onChange={(e) => setAmendReturn(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="form-row">
+                    <div className="form-field">
+                      <label htmlFor="amend-return-type" className="form-label">Corrected Return Category</label>
+                      <select
+                        id="amend-return-type"
+                        className="form-select"
+                        value={amendReturnType}
+                        onChange={(e) => setAmendReturnType(e.target.value as ReturnType)}
+                      >
+                        <option value="none">None</option>
+                        <option value="product_return">Product Return</option>
+                        <option value="damaged_goods">Damaged Goods</option>
+                      </select>
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="amend-reason" className="form-label">Reason for Correction (Required)</label>
+                      <input
+                        id="amend-reason"
+                        className="form-input"
+                        placeholder="e.g. Entered ₹20,000 by mistake; actual cash collected was ₹2,000"
+                        value={amendReason}
+                        onChange={(e) => setAmendReason(e.target.value)}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <button type="submit" className="btn btn-warning btn-sm" disabled={busyAction === "amend"}>
+                      {busyAction === "amend" ? "Submitting..." : "Submit Correction Request to Sales Manager"}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 

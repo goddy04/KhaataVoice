@@ -227,6 +227,18 @@ export const api = {
         method: "POST",
         body: JSON.stringify(body),
       }),
+    requestAmendment: (body: {
+      transaction_id: string;
+      proposed_cash_received: string;
+      proposed_return_amount: string;
+      proposed_return_type: ReturnType;
+      reason: string;
+      proposed_notes?: string;
+    }) =>
+      apiRequest<HITLException>("/api/v1/approvals/amendment-request", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
     approve: (exceptionId: string, body: { comment: string; auto_commit: boolean }) =>
       apiRequest<ApprovalDecisionResponse>(`/api/v1/approvals/${encodeURIComponent(exceptionId)}/approve`, {
         method: "POST",

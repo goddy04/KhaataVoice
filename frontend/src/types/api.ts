@@ -235,6 +235,17 @@ export interface HITLException {
   retailer_id: string;
   representative_id: string;
   assigned_manager_id: string;
+  exception_type?: string;
+  proposed_amendment?: {
+    current_cash_received: string;
+    current_return_amount: string;
+    current_return_type: string;
+    current_erp_transaction_id: string;
+    proposed_cash_received: string;
+    proposed_return_amount: string;
+    proposed_return_type: string;
+    proposed_notes?: string | null;
+  } | null;
   exception_reason: string;
   approval_status: ApprovalStatus;
   manager_comment: string | null;

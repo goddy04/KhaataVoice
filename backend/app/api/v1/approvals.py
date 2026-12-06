@@ -12,6 +12,7 @@ Endpoints:
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -25,7 +26,7 @@ from app.core.exceptions import (
 )
 from app.erp.schemas import ERPLedgerSnapshot, ERPPostingResult
 from app.models.entities import HITLException, Notification, Transaction, User
-from app.models.enums import ApprovalStatus
+from app.models.enums import ApprovalStatus, ReturnType
 from app.security.dependencies import get_current_user
 from app.services.hitl_service import HITLService
 
@@ -37,6 +38,16 @@ class EscalateHITLRequest(BaseModel):
     transaction_id: str = Field(..., min_length=1)
     policy_violation: str | None = Field(default=None, max_length=150)
     reason: str | None = Field(default=None, max_length=1000)
+    assigned_manager_id: str | None = None
+
+
+class PostCommitAmendmentRequest(BaseModel):
+    transaction_id: str = Field(..., min_length=1)
+    proposed_cash_received: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    proposed_return_amount: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    proposed_return_type: ReturnType = ReturnType.NONE
+    reason: str = Field(..., min_length=3, max_length=1000)
+    proposed_notes: str | None = Field(default=None, max_length=500)
     assigned_manager_id: str | None = None
 
 
@@ -108,6 +119,30 @@ def escalate_transaction(
         actor=user,
         policy_violation=body.policy_violation,
         reason=body.reason,
+        assigned_manager_id=body.assigned_manager_id,
+    )
+
+
+@approvals_router.post(
+    "/amendment-request",
+    response_model=HITLException,
+    status_code=201,
+    summary="Request manager-approved post-commit correction of a COMPLETED transaction",
+)
+def request_committed_amendment(
+    body: PostCommitAmendmentRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> HITLException:
+    svc = _get_hitl_service(request)
+    return svc.request_committed_amendment(
+        transaction_id=body.transaction_id,
+        actor=user,
+        proposed_cash_received=body.proposed_cash_received,
+        proposed_return_amount=body.proposed_return_amount,
+        proposed_return_type=body.proposed_return_type,
+        reason=body.reason,
+        proposed_notes=body.proposed_notes,
         assigned_manager_id=body.assigned_manager_id,
     )
 

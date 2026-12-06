@@ -801,3 +801,184 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             )
 
         raise EntityNotFoundError("ERPTransaction", erp_transaction_id)
+
+    # ------------------------------------ Manager-Approved Committed Amendment
+    @staticmethod
+    def _parse_erp_ids(erp_transaction_id: str) -> tuple[int | None, int | None]:
+        """Extract `(payment_id, return_move_id)` from `PAY:x`, `RET:y`, or `COMB:PAY:x+RET:y`."""
+        pay_id: int | None = None
+        ret_id: int | None = None
+        parts = erp_transaction_id[5:].split("+") if erp_transaction_id.startswith("COMB:") else [erp_transaction_id]
+        for part in parts:
+            if part.startswith("PAY:") and part[4:].isdigit():
+                pay_id = int(part[4:])
+            elif part.startswith("RET:") and part[4:].isdigit():
+                ret_id = int(part[4:])
+        return pay_id, ret_id
+
+    def _amend_payment_in_place(self, payment_id: int, new_amount: Decimal) -> str | None:
+        """Reset Odoo `account.payment` to draft, update amount & repost (or cancel if 0)."""
+        rows = self._execute("account.payment", "read", [[payment_id]], {"fields": ["id", "name", "state"]})
+        if not rows:
+            raise ERPIntegrationError(f"Odoo payment PAY:{payment_id} not found for amendment")
+        state = str(rows[0].get("state") or "")
+        if state != "draft":
+            self._execute("account.payment", "action_draft", [[payment_id]])
+        if new_amount <= Decimal("0"):
+            self._execute("account.payment", "action_cancel", [[payment_id]])
+            return None
+        self._execute("account.payment", "write", [[payment_id], {"amount": float(new_amount)}])
+        self._execute("account.payment", "action_post", [[payment_id]])
+        updated = self._execute("account.payment", "read", [[payment_id]], {"fields": ["id", "name"]})[0]
+        return str(updated.get("name") or f"PAY:{payment_id}")
+
+    def _amend_return_in_place(
+        self,
+        move_id: int,
+        new_amount: Decimal,
+        return_type: ReturnType,
+        notes: str | None = None,
+    ) -> str | None:
+        """Reset Odoo `account.move` credit note to draft, update line & repost (or cancel if 0)."""
+        rows = self._execute(
+            "account.move", "read", [[move_id]], {"fields": ["id", "name", "state", "invoice_line_ids"]}
+        )
+        if not rows:
+            raise ERPIntegrationError(f"Odoo credit note RET:{move_id} not found for amendment")
+        state = str(rows[0].get("state") or "")
+        if state != "draft":
+            self._execute("account.move", "button_draft", [[move_id]])
+        if new_amount <= Decimal("0"):
+            self._execute("account.move", "button_cancel", [[move_id]])
+            return None
+
+        line_ids = list(rows[0].get("invoice_line_ids") or [])
+        label = "Damaged Goods Return" if return_type == ReturnType.DAMAGED_GOODS else "Product Return"
+        line_name = f"KhaataVoice {label} (Manager Amended)" + (f" — {notes}" if notes else "")
+        if line_ids:
+            self._execute(
+                "account.move",
+                "write",
+                [
+                    [move_id],
+                    {
+                        "invoice_line_ids": [
+                            (1, int(line_ids[0]), {"name": line_name, "price_unit": float(new_amount), "quantity": 1.0})
+                        ]
+                    },
+                ],
+            )
+        else:
+            _, income_account_id = self._resolve_sale_journal_and_income_account()
+            self._execute(
+                "account.move",
+                "write",
+                [
+                    [move_id],
+                    {
+                        "invoice_line_ids": [
+                            (
+                                0,
+                                0,
+                                {
+                                    "name": line_name,
+                                    "account_id": income_account_id,
+                                    "quantity": 1.0,
+                                    "price_unit": float(new_amount),
+                                    "tax_ids": [(6, 0, [])],
+                                },
+                            )
+                        ]
+                    },
+                ],
+            )
+        self._execute("account.move", "action_post", [[move_id]])
+        updated = self._execute("account.move", "read", [[move_id]], {"fields": ["id", "name"]})[0]
+        return str(updated.get("name") or f"RET:{move_id}")
+
+    def amend_committed_transaction(
+        self,
+        *,
+        retailer_identifier: str,
+        existing_erp_transaction_id: str,
+        new_cash_amount: Decimal,
+        new_return_amount: Decimal,
+        new_return_type: ReturnType,
+        idempotency_key: str,
+        currency: str = "INR",
+        notes: str | None = None,
+    ) -> ERPPostingResult:
+        """Amend a committed Odoo payment/credit note in-place upon Sales Manager approval."""
+        if new_cash_amount <= Decimal("0") and new_return_amount <= Decimal("0"):
+            raise ERPIntegrationError("Amended transaction must have a positive cash or return amount")
+
+        raw_partner = self._resolve_partner_raw(retailer_identifier)
+        partner_id = int(raw_partner["id"])
+        existing_pay_id, existing_ret_id = self._parse_erp_ids(existing_erp_transaction_id)
+
+        final_pay_id: str | None = None
+        final_pay_doc: str | None = None
+        final_ret_id: str | None = None
+        final_ret_doc: str | None = None
+
+        if existing_pay_id is not None:
+            doc = self._amend_payment_in_place(existing_pay_id, new_cash_amount)
+            if doc is not None:
+                final_pay_id = f"PAY:{existing_pay_id}"
+                final_pay_doc = doc
+        elif new_cash_amount > Decimal("0"):
+            p_res = self.post_payment(
+                retailer_identifier=str(partner_id),
+                amount=new_cash_amount,
+                idempotency_key=f"{idempotency_key}:amend_pay",
+                currency=currency,
+                notes=notes,
+            )
+            final_pay_id = p_res.payment_erp_id or p_res.erp_transaction_id
+            final_pay_doc = p_res.payment_document_number or p_res.erp_document_number
+
+        if existing_ret_id is not None:
+            doc = self._amend_return_in_place(existing_ret_id, new_return_amount, new_return_type, notes=notes)
+            if doc is not None:
+                final_ret_id = f"RET:{existing_ret_id}"
+                final_ret_doc = doc
+        elif new_return_amount > Decimal("0"):
+            r_res = self.post_return(
+                retailer_identifier=str(partner_id),
+                amount=new_return_amount,
+                return_type=new_return_type,
+                idempotency_key=f"{idempotency_key}:amend_ret",
+                currency=currency,
+                notes=notes,
+            )
+            final_ret_id = r_res.return_erp_id or r_res.erp_transaction_id
+            final_ret_doc = r_res.return_document_number or r_res.erp_document_number
+
+        if final_pay_id and final_ret_id:
+            combined_id = f"COMB:{final_pay_id}+{final_ret_id}"
+            combined_doc = f"{final_pay_doc} + {final_ret_doc}"
+        elif final_pay_id:
+            combined_id = final_pay_id
+            combined_doc = final_pay_doc or final_pay_id
+        elif final_ret_id:
+            combined_id = final_ret_id
+            combined_doc = final_ret_doc or final_ret_id
+        else:
+            raise ERPIntegrationError("Amendment resulted in no active ERP documents")
+
+        updated_retailer = self.get_retailer(str(partner_id))
+        return ERPPostingResult(
+            success=True,
+            erp_transaction_id=combined_id,
+            erp_document_number=combined_doc,
+            payment_erp_id=final_pay_id,
+            payment_document_number=final_pay_doc,
+            return_erp_id=final_ret_id,
+            return_document_number=final_ret_doc,
+            idempotency_key=idempotency_key,
+            duplicate_prevented=False,
+            status="amended",
+            integration_mode=self.integration_mode,
+            updated_outstanding_balance=updated_retailer.outstanding_balance,
+            message="Manager-approved post-commit amendment applied in live Odoo ERP",
+        )
