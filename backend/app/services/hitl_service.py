@@ -481,7 +481,11 @@ class HITLService:
             new_cash = Decimal(str(prop["proposed_cash_received"]))
             new_ret = Decimal(str(prop["proposed_return_amount"]))
             new_ret_type = ReturnType(str(prop["proposed_return_type"]))
-            new_notes = prop.get("proposed_notes") if prop.get("proposed_notes") is not None else txn.notes
+            base_notes = (prop.get("proposed_notes") or "").strip() or (txn.notes or "").strip()
+            amend_tag = f"Amended (Manager: {comment.strip()})"
+            new_notes = f"{base_notes} | {amend_tag}" if base_notes else amend_tag
+            if len(new_notes) > 500:
+                new_notes = new_notes[:497] + "..."
 
             before_snapshot = {
                 "cash_received": str(txn.cash_received),

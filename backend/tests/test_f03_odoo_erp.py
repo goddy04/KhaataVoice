@@ -139,6 +139,7 @@ class _FakeOdooObject:
             journals = [
                 {"id": 1, "name": "Sales", "type": "sale"},
                 {"id": 6, "name": "Bank", "type": "bank"},
+                {"id": 8, "name": "Cash", "type": "cash"},
             ]
             return [j for j in journals if j["type"] in types]
 
@@ -152,8 +153,12 @@ class _FakeOdooObject:
             if method == "search_read":
                 domain = args[0]
                 for clause in domain:
-                    if isinstance(clause, list) and clause[0] == "memo" and clause[1] == "=":
-                        return [p for p in self.payments if p.get("memo") == clause[2]]
+                    if isinstance(clause, list) and clause[0] == "memo":
+                        if clause[1] == "=":
+                            return [p for p in self.payments if p.get("memo") == clause[2]]
+                        if clause[1] == "=like":
+                            prefix = str(clause[2]).rstrip("%")
+                            return [p for p in self.payments if str(p.get("memo") or "").startswith(prefix)]
                     if isinstance(clause, list) and clause[0] == "partner_id":
                         return [p for p in self.payments if p["partner_id"] == clause[2]]
                 return list(self.payments)
@@ -165,7 +170,8 @@ class _FakeOdooObject:
                 self.payments.append(
                     {
                         "id": pid,
-                        "name": f"PBNK1/2026/{pid:05d}",
+                        "name": f"PCSH1/2026/{pid:05d}" if vals.get("journal_id") == 8 else f"PBNK1/2026/{pid:05d}",
+                        "journal_id": vals.get("journal_id", 6),
                         "partner_id": vals["partner_id"],
                         "amount": vals["amount"],
                         "currency_id": [20, "INR"],
@@ -180,7 +186,7 @@ class _FakeOdooObject:
                 pay_id = args[0][0]
                 for p in self.payments:
                     if p["id"] == pay_id and p["state"] == "draft":
-                        p["state"] = "in_process"
+                        p["state"] = "paid" if p.get("journal_id") == 8 else "in_process"
                         for partner in self.partners:
                             if partner["id"] == p["partner_id"]:
                                 before = partner["credit"]
@@ -220,12 +226,20 @@ class _FakeOdooObject:
             if method == "search_read":
                 domain = args[0]
                 for clause in domain:
-                    if isinstance(clause, list) and clause[0] == "ref" and clause[1] == "=":
-                        return [
-                            m
-                            for m in self.moves
-                            if m.get("ref") == clause[2] and m.get("move_type") == "out_refund"
-                        ]
+                    if isinstance(clause, list) and clause[0] == "ref":
+                        if clause[1] == "=":
+                            return [
+                                m
+                                for m in self.moves
+                                if m.get("ref") == clause[2] and m.get("move_type") == "out_refund"
+                            ]
+                        if clause[1] == "=like":
+                            prefix = str(clause[2]).rstrip("%")
+                            return [
+                                m
+                                for m in self.moves
+                                if str(m.get("ref") or "").startswith(prefix) and m.get("move_type") == "out_refund"
+                            ]
                 partner_filter = next(
                     (c[2] for c in domain if isinstance(c, list) and c[0] == "partner_id"), None
                 )
@@ -289,6 +303,8 @@ class _FakeOdooObject:
                 ids, vals = args[0], args[1]
                 for m in self.moves:
                     if m["id"] in ids:
+                        if "ref" in vals:
+                            m["ref"] = vals["ref"]
                         for cmd in vals.get("invoice_line_ids") or []:
                             if len(cmd) == 3 and isinstance(cmd[2], dict) and "price_unit" in cmd[2]:
                                 m["amount_total"] = float(cmd[2]["price_unit"])
@@ -357,17 +373,19 @@ def test_odoo_adapter_retailer_lookup_and_ledger_status() -> None:
 def test_odoo_adapter_idempotent_payment_and_return_posting() -> None:
     adapter, fake_obj = _make_adapter()
 
-    # Post payment -> balance drops from 18,500 to 8,500
+    # Post payment -> balance drops from 18,500 to 8,500, Cash journal marks Paid & stores reason in Memo
     res1 = adapter.post_payment(
         retailer_identifier="KV-RET-001",
         amount=Decimal("10000.00"),
         idempotency_key="idem_pay_001",
+        notes="Partial cash collection against overdue invoice",
     )
     assert res1.success is True
     assert res1.duplicate_prevented is False
     assert res1.erp_transaction_id.startswith("PAY:")
+    assert res1.status == "paid"
     assert res1.updated_outstanding_balance == Decimal("8500.00")
-    assert fake_obj.create_calls[0][1]["memo"] == "KV:idem_pay_001"
+    assert fake_obj.create_calls[0][1]["memo"] == "KV:idem_pay_001 | Partial cash collection against overdue invoice"
 
     # Replay same idempotency_key -> duplicate prevented, NO second create() call, balance unchanged
     res1_dup = adapter.post_payment(
@@ -454,11 +472,13 @@ def test_odoo_adapter_in_place_amendment_updates_existing_row_without_duplicate(
     # Exact same rows modified in-place; ZERO duplicate payments or credit notes created
     assert len(fake_obj.payments) == 1
     assert fake_obj.payments[0]["amount"] == 2000.0
-    assert fake_obj.payments[0]["state"] == "in_process"
+    assert fake_obj.payments[0]["state"] == "paid"
+    assert "Rep entered extra zero" in fake_obj.payments[0]["memo"]
     refunds = [m for m in fake_obj.moves if m["move_type"] == "out_refund"]
     assert len(refunds) == 1
     assert refunds[0]["amount_total"] == 500.0
     assert refunds[0]["state"] == "posted"
+    assert "Rep entered extra zero" in refunds[0]["ref"]
 
 
 def test_odoo_adapter_reports_failures_as_erp_integration_error() -> None:

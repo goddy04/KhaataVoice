@@ -523,6 +523,29 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             raise ERPIntegrationError("No income account configured in Odoo for credit notes")
         return journal_id, int(accounts[0]["id"])
 
+    @staticmethod
+    def _build_odoo_memo(idempotency_key: str, notes: str | None = None) -> str:
+        """Build an idempotency-prefixed Odoo Memo / Ref that also preserves human-readable reason/notes."""
+        tag = f"KV:{idempotency_key}"
+        clean = " ".join((notes or "").split()).strip()
+        if not clean:
+            return tag
+        return f"{tag} | {clean[:180]}"
+
+    def _post_chatter_note(self, model: str, record_id: int, body: str | None) -> None:
+        """Best-effort chatter log on an Odoo record (never fails the core ERP transaction)."""
+        if not body:
+            return
+        try:
+            self._execute(
+                model,
+                "message_post",
+                [[record_id]],
+                {"body": body, "message_type": "comment", "subtype_xmlid": "mail.mt_note"},
+            )
+        except Exception as exc:
+            logger.debug("Non-fatal Odoo chatter log skipped for %s:%s: %s", model, record_id, exc)
+
     # ------------------------------------------------- Idempotent Posting APIs
     def post_payment(
         self,
@@ -539,12 +562,13 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         raw_partner = self._resolve_partner_raw(retailer_identifier)
         partner_id = int(raw_partner["id"])
         idem_tag = f"KV:{idempotency_key}"
+        memo_text = self._build_odoo_memo(idempotency_key, notes)
 
-        # Idempotency check in Odoo before creating a new payment
+        # Idempotency check in Odoo before creating a new payment (prefix matches 'KV:<key>' and 'KV:<key> | <notes>')
         existing = self._execute(
             "account.payment",
             "search_read",
-            [[["memo", "=", idem_tag], ["state", "not in", ["canceled", "cancel"]]]],
+            [[["memo", "=like", f"{idem_tag}%"], ["state", "not in", ["canceled", "cancel"]]]],
             {"fields": ["id", "name", "state", "amount"], "limit": 1},
         )
         if existing:
@@ -571,7 +595,7 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             "payment_type": "inbound",
             "amount": float(amount),
             "journal_id": journal_id,
-            "memo": idem_tag,
+            "memo": memo_text,
         }
         if method_line_id is not None:
             vals["payment_method_line_id"] = method_line_id
@@ -617,6 +641,7 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         raw_partner = self._resolve_partner_raw(retailer_identifier)
         partner_id = int(raw_partner["id"])
         idem_tag = f"KV:{idempotency_key}"
+        ref_text = self._build_odoo_memo(idempotency_key, notes)
 
         # Idempotency check in Odoo before creating a new credit note
         existing = self._execute(
@@ -624,7 +649,7 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             "search_read",
             [
                 [
-                    ["ref", "=", idem_tag],
+                    ["ref", "=like", f"{idem_tag}%"],
                     ["move_type", "=", "out_refund"],
                     ["state", "not in", ["cancel"]],
                 ]
@@ -659,7 +684,7 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             "move_type": "out_refund",
             "partner_id": partner_id,
             "journal_id": journal_id,
-            "ref": idem_tag,
+            "ref": ref_text,
             "invoice_line_ids": [
                 (
                     0,
@@ -834,8 +859,15 @@ class OdooERPAdapter(ERPIntegrationAdapter):
                 ret_id = int(part[4:])
         return pay_id, ret_id
 
-    def _amend_payment_in_place(self, payment_id: int, new_amount: Decimal) -> str | None:
-        """Reset Odoo `account.payment` to draft, update amount & repost (or cancel if 0)."""
+    def _amend_payment_in_place(
+        self,
+        payment_id: int,
+        new_amount: Decimal,
+        *,
+        memo: str | None = None,
+        audit_note: str | None = None,
+    ) -> str | None:
+        """Reset Odoo `account.payment` to draft, update amount & memo, and repost (or cancel if 0)."""
         rows = self._execute("account.payment", "read", [[payment_id]], {"fields": ["id", "name", "state"]})
         if not rows:
             raise ERPIntegrationError(f"Odoo payment PAY:{payment_id} not found for amendment")
@@ -846,18 +878,25 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             if not check or str(check[0].get("state") or "") != "draft":
                 raise ERPIntegrationError(f"Odoo payment PAY:{payment_id} did not transition to draft")
         if new_amount <= Decimal("0"):
+            if memo:
+                self._execute("account.payment", "write", [[payment_id], {"memo": memo}])
             self._execute("account.payment", "action_cancel", [[payment_id]])
             check = self._execute("account.payment", "read", [[payment_id]], {"fields": ["state"]})
             if not check or str(check[0].get("state") or "") not in {"cancel", "canceled"}:
                 raise ERPIntegrationError(f"Odoo payment PAY:{payment_id} did not transition to canceled")
+            self._post_chatter_note("account.payment", payment_id, audit_note)
             return None
-        self._execute("account.payment", "write", [[payment_id], {"amount": float(new_amount)}])
+        write_vals: dict[str, Any] = {"amount": float(new_amount)}
+        if memo:
+            write_vals["memo"] = memo
+        self._execute("account.payment", "write", [[payment_id], write_vals])
         self._execute("account.payment", "action_post", [[payment_id]])
         updated = self._execute("account.payment", "read", [[payment_id]], {"fields": ["id", "name", "state"]})[0]
         if str(updated.get("state") or "") not in {"posted", "in_process", "paid"}:
             raise ERPIntegrationError(
                 f"Odoo payment PAY:{payment_id} did not repost (state={updated.get('state')})"
             )
+        self._post_chatter_note("account.payment", payment_id, audit_note)
         return str(updated.get("name") or f"PAY:{payment_id}")
 
     def _amend_return_in_place(
@@ -866,8 +905,11 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         new_amount: Decimal,
         return_type: ReturnType,
         notes: str | None = None,
+        *,
+        ref: str | None = None,
+        audit_note: str | None = None,
     ) -> str | None:
-        """Reset Odoo `account.move` credit note to draft, update line & repost (or cancel if 0)."""
+        """Reset Odoo `account.move` credit note to draft, update line & ref, and repost (or cancel if 0)."""
         rows = self._execute(
             "account.move", "read", [[move_id]], {"fields": ["id", "name", "state", "invoice_line_ids"]}
         )
@@ -880,58 +922,48 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             if not check or str(check[0].get("state") or "") != "draft":
                 raise ERPIntegrationError(f"Odoo credit note RET:{move_id} did not transition to draft")
         if new_amount <= Decimal("0"):
+            if ref:
+                self._execute("account.move", "write", [[move_id], {"ref": ref}])
             self._execute("account.move", "button_cancel", [[move_id]])
             check = self._execute("account.move", "read", [[move_id]], {"fields": ["state"]})
             if not check or str(check[0].get("state") or "") not in {"cancel", "canceled"}:
                 raise ERPIntegrationError(f"Odoo credit note RET:{move_id} did not transition to cancel")
+            self._post_chatter_note("account.move", move_id, audit_note)
             return None
 
         line_ids = list(rows[0].get("invoice_line_ids") or [])
         label = "Damaged Goods Return" if return_type == ReturnType.DAMAGED_GOODS else "Product Return"
         line_name = f"KhaataVoice {label} (Manager Amended)" + (f" — {notes}" if notes else "")
+        move_write: dict[str, Any] = {}
+        if ref:
+            move_write["ref"] = ref
         if line_ids:
-            self._execute(
-                "account.move",
-                "write",
-                [
-                    [move_id],
-                    {
-                        "invoice_line_ids": [
-                            (1, int(line_ids[0]), {"name": line_name, "price_unit": float(new_amount), "quantity": 1.0})
-                        ]
-                    },
-                ],
-            )
+            move_write["invoice_line_ids"] = [
+                (1, int(line_ids[0]), {"name": line_name, "price_unit": float(new_amount), "quantity": 1.0})
+            ]
         else:
             _, income_account_id = self._resolve_sale_journal_and_income_account()
-            self._execute(
-                "account.move",
-                "write",
-                [
-                    [move_id],
+            move_write["invoice_line_ids"] = [
+                (
+                    0,
+                    0,
                     {
-                        "invoice_line_ids": [
-                            (
-                                0,
-                                0,
-                                {
-                                    "name": line_name,
-                                    "account_id": income_account_id,
-                                    "quantity": 1.0,
-                                    "price_unit": float(new_amount),
-                                    "tax_ids": [(6, 0, [])],
-                                },
-                            )
-                        ]
+                        "name": line_name,
+                        "account_id": income_account_id,
+                        "quantity": 1.0,
+                        "price_unit": float(new_amount),
+                        "tax_ids": [(6, 0, [])],
                     },
-                ],
-            )
+                )
+            ]
+        self._execute("account.move", "write", [[move_id], move_write])
         self._execute("account.move", "action_post", [[move_id]])
         updated = self._execute("account.move", "read", [[move_id]], {"fields": ["id", "name", "state"]})[0]
         if str(updated.get("state") or "") != "posted":
             raise ERPIntegrationError(
                 f"Odoo credit note RET:{move_id} did not repost (state={updated.get('state')})"
             )
+        self._post_chatter_note("account.move", move_id, audit_note)
         return str(updated.get("name") or f"RET:{move_id}")
 
     def amend_committed_transaction(
@@ -953,6 +985,12 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         raw_partner = self._resolve_partner_raw(retailer_identifier)
         partner_id = int(raw_partner["id"])
         existing_pay_id, existing_ret_id = self._parse_erp_ids(existing_erp_transaction_id)
+        updated_memo = self._build_odoo_memo(idempotency_key, notes)
+        audit_note = (
+            f"KhaataVoice Manager-Approved Amendment: {notes}"
+            if notes
+            else "KhaataVoice Manager-Approved Amendment applied in-place"
+        )
 
         final_pay_id: str | None = None
         final_pay_doc: str | None = None
@@ -960,7 +998,9 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         final_ret_doc: str | None = None
 
         if existing_pay_id is not None:
-            doc = self._amend_payment_in_place(existing_pay_id, new_cash_amount)
+            doc = self._amend_payment_in_place(
+                existing_pay_id, new_cash_amount, memo=updated_memo, audit_note=audit_note
+            )
             if doc is not None:
                 final_pay_id = f"PAY:{existing_pay_id}"
                 final_pay_doc = doc
@@ -976,7 +1016,14 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             final_pay_doc = p_res.payment_document_number or p_res.erp_document_number
 
         if existing_ret_id is not None:
-            doc = self._amend_return_in_place(existing_ret_id, new_return_amount, new_return_type, notes=notes)
+            doc = self._amend_return_in_place(
+                existing_ret_id,
+                new_return_amount,
+                new_return_type,
+                notes=notes,
+                ref=updated_memo,
+                audit_note=audit_note,
+            )
             if doc is not None:
                 final_ret_id = f"RET:{existing_ret_id}"
                 final_ret_doc = doc

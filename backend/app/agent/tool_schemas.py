@@ -34,7 +34,11 @@ class DraftOrUpdateTransactionArgs(ToolArgsBase):
     return_amount: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     return_type: ReturnType = Field(default=ReturnType.NONE)
     currency: str = Field(default="INR", min_length=3, max_length=3)
-    notes: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Concise human-readable reason or context for this transaction (persisted in KhaataVoice and Odoo Memo/Credit Note).",
+    )
     start_new_transaction: bool = Field(
         default=False,
         description="Set true ONLY when starting a completely separate new transaction after a previous one was committed.",
@@ -173,7 +177,7 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
                     },
                     "notes": {
                         "type": "STRING",
-                        "description": "Optional short description of goods or payment context.",
+                        "description": "Concise reason or context for this transaction (e.g., 'Cash collection against pending dues', 'Damaged biscuit cartons'). Stored in both KhaataVoice and Odoo ERP Memo.",
                     },
                     "start_new_transaction": {
                         "type": "BOOLEAN",

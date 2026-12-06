@@ -448,7 +448,7 @@ export const TransactionReviewPage: React.FC = () => {
                   </div>
                   <div className="form-field">
                     <label htmlFor="edit-notes" className="form-label">
-                      Notes
+                      Reason / Notes (Synced to Odoo Memo)
                     </label>
                     <input
                       id="edit-notes"
@@ -501,12 +501,12 @@ export const TransactionReviewPage: React.FC = () => {
                     <span style={{ color: "var(--color-text-secondary)" }}>ERP Document ID</span>
                     <span className="mono">{txn.external_erp_transaction_id || "Not committed yet"}</span>
                   </div>
-                  {txn.notes && (
-                    <div className="row-between">
-                      <span style={{ color: "var(--color-text-secondary)" }}>Notes</span>
-                      <span>{txn.notes}</span>
-                    </div>
-                  )}
+                  <div className="row-between">
+                    <span style={{ color: "var(--color-text-secondary)" }}>Reason / Notes</span>
+                    <span style={{ textAlign: "right", maxWidth: "65%" }}>
+                      {txn.notes || <em style={{ color: "var(--color-text-muted)" }}>No reason recorded</em>}
+                    </span>
+                  </div>
                 </div>
               )}
             </section>

@@ -184,13 +184,13 @@ export const NewTransactionPage: React.FC = () => {
 
             <div className="form-field">
               <label htmlFor="txn-notes" className="form-label">
-                Notes (Optional)
+                Reason / Notes (Synced to Odoo Memo)
               </label>
               <textarea
                 id="txn-notes"
                 rows={3}
                 className="form-textarea"
-                placeholder="e.g. Partial settlement + 2 damaged soap cartons"
+                placeholder="e.g. Partial settlement against overdue invoice + 2 damaged soap cartons"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />

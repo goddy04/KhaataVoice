@@ -599,10 +599,12 @@ async def test_post_commit_immutability_and_manager_approved_in_place_amendment(
             assert app_body["transaction"]["transaction_version"] == 2
             assert app_body["transaction"]["external_erp_transaction_id"] == orig_erp_id
 
-            # Verify exact same Odoo payment row updated in-place & balance restored from 10,000 -> 28,000!
+            # Verify exact same Odoo payment row updated in-place as Paid, notes synced to Odoo Memo, & balance 10,000 -> 28,000!
             assert len(fake_obj.payments) == 1
             assert fake_obj.payments[0]["amount"] == 2000.0
-            assert fake_obj.payments[0]["state"] == "in_process"
+            assert fake_obj.payments[0]["state"] == "paid"
+            assert "Verified receipt" in (app_body["transaction"]["notes"] or "")
+            assert "Verified receipt" in fake_obj.payments[0]["memo"]
             assert fake_obj.partners[0]["credit"] == 28000.0
 
             # Verify audit trail recorded COMMITTED_TRANSACTION_AMENDED + hash chain intact!

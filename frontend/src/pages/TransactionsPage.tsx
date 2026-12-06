@@ -50,7 +50,8 @@ export const TransactionsPage: React.FC = () => {
   const visible = transactions.filter((t) =>
     retailerQuery.trim()
       ? t.retailer_id.toLowerCase().includes(retailerQuery.trim().toLowerCase()) ||
-        t.id.toLowerCase().includes(retailerQuery.trim().toLowerCase())
+        t.id.toLowerCase().includes(retailerQuery.trim().toLowerCase()) ||
+        (t.notes || "").toLowerCase().includes(retailerQuery.trim().toLowerCase())
       : true
   );
   const canCreateDraft = hasPermission("transaction:create:draft");
@@ -134,6 +135,7 @@ export const TransactionsPage: React.FC = () => {
                   <th>Type</th>
                   <th>Cash</th>
                   <th>Return</th>
+                  <th>Reason / Notes</th>
                   <th>Status</th>
                   <th>ERP Reference</th>
                   <th>Updated</th>
@@ -162,6 +164,19 @@ export const TransactionsPage: React.FC = () => {
                       ) : (
                         "—"
                       )}
+                    </td>
+                    <td
+                      style={{
+                        fontSize: "0.82rem",
+                        color: t.notes ? "var(--color-text-primary)" : "var(--color-text-muted)",
+                        maxWidth: 220,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                      title={t.notes || undefined}
+                    >
+                      {t.notes || "—"}
                     </td>
                     <td>
                       <StatusBadge value={t.transaction_status} />
