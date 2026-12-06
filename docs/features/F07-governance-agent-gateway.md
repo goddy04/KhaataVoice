@@ -141,3 +141,18 @@ Build the backend-controlled **Governance Agent Gateway** and persisted **Statef
 
 ### Known Limitations / Outstanding Issues
 - Real-time bidirectional Vertex AI Gemini Live audio streaming & WebSocket gateway are scoped to **`F08`** and will invoke `GovernanceAgentGateway.execute_tool_async()` directly on every Gemini `tool_call`.
+
+---
+
+## 8. Post-Approval Amendment (`07beea2` — Voice Confirmation Before Escalation)
+
+- **Commit:** `07beea2025840cd7d917bb2d5a726c6507a392e2` (`feat(hitl): require rep confirmation before HITL escalation in UI, API, and voice mode`)
+- **Behavior Change:** In voice mode, `REQUIRES_APPROVAL` from `check_policy()` no longer bypasses user read-back confirmation; explicit speaker confirmation is required before `escalate_hitl` can run.
+- **Exact File & Contract Changes:**
+  - `backend/app/agent/governance_gateway.py`:
+    - `_handle_check_policy`: Changed `next_state` so both `ALLOWED` and `REQUIRES_APPROVAL` transition `AgentSession` to `SessionState.AWAITING_CONFIRMATION` (only `BLOCKED` transitions to `FAILED`).
+    - `_handle_record_confirmation`: Included `"transaction": txn.model_dump(mode="json")` in tool response payload; keeps `txn.transaction_status == AWAITING_MANAGER_APPROVAL` intact while recording `confirmation_id`.
+    - `_handle_escalate_hitl`: Passes `confirmation_id=args.confirmation_id` to `HITLService.escalate_hitl(...)` with `actor_type=ActorType.AGENT`.
+  - `backend/app/agent/tool_schemas.py`: Added optional `confirmation_id` field to `EscalateHITLArgs` and updated the `escalate_hitl` Gemini function declaration description & parameters to require `record_confirmation()` before calling `escalate_hitl`.
+  - `backend/app/agent/prompts.py`: Updated `MANDATORY STATEFUL TRANSACTION WORKFLOW` so on `REQUIRES_APPROVAL`, the voice agent explains the violation, asks the speaker to confirm escalating to the Sales Manager, treats explicit affirmative speech (`Yes`, `Haan`, `Confirm`, `Bhej do`, `Sari`, etc.) as confirmation, calls `record_confirmation()`, and then calls `escalate_hitl(confirmation_id=..., policy_violation=..., reason=...)`.
+  - `backend/tests/test_f07_governance_agent.py`: Verified calling `escalate_hitl` without `record_confirmation` fails (`CONFIRMATION_REQUIRED`), `check_policy -> REQUIRES_APPROVAL` sets session to `AWAITING_CONFIRMATION`, and `record_confirmation` → `escalate_hitl` transitions session to `AWAITING_MANAGER_APPROVAL`.

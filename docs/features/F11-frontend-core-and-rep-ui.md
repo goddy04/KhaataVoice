@@ -116,3 +116,16 @@ Build the responsive, installable **React + TypeScript + Vite Progressive Web Ap
   - `npm test` (Vitest + React Testing Library): **3 / 3 passed** (login error & live badge dashboard flow, live retailer `CREDIT_HOLD` filtering, pre-commit edit invalidation & post-commit `COMPLETED` immutability lock).
   - `npm run build` (`tsc -b && vite build`): **Built cleanly** (`330.40 kB` / `99.34 kB` gzipped in `3.14s`).
   - Backend regression suite: unchanged (`52/52` passing from `F10`).
+
+---
+
+## 8. Post-Approval Amendment (`07beea2` — UI Pre-Escalation Confirmation Guard)
+
+- **Commit:** `07beea2025840cd7d917bb2d5a726c6507a392e2` (`feat(hitl): require rep confirmation before HITL escalation in UI, API, and voice mode`)
+- **Behavior Change:** On the Transaction Review screen, representatives must click **Confirm Version `vN`** before **Escalate for Manager Approval** becomes enabled.
+- **Exact File & Contract Changes:**
+  - `frontend/src/api/client.ts`: Added optional `confirmation_id?: string` to `api.approvals.escalate(body)`.
+  - `frontend/src/pages/TransactionReviewPage.tsx`:
+    - Guarded `handleEscalate` to block submission if `!activeConfirmation`, and included `confirmation_id: activeConfirmation.id` in the escalation payload.
+    - Disabled the **Escalate for Manager Approval** button when `!activeConfirmation` and displayed a prompt instructing the rep to confirm version `vN` before escalating.
+  - `frontend/src/tests/f11_core.test.tsx`: Added Vitest test verifying `Escalate for Manager Approval` is disabled before confirmation, enables after confirming `v1`, and submits `confirmation_id` to `/api/v1/approvals/escalate`.

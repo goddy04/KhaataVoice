@@ -14,6 +14,7 @@ This register documents material technical and architectural decisions finalized
 | `ADR-004` | Governance Agent Gateway Implementation | **Accepted** | `F07` | Implemented as a dedicated backend authorization & audit gateway in FastAPI enforcing server-side RBAC, retailer scoping, policy validation, and confirmation-version checks on every agent tool call. |
 | `ADR-005` | SIP Telephony Bridge Scope | **Accepted** | Post-MVP / Optional | Isolated behind an optional adapter interface per Section E.5 so telephony complexity does not block the primary React Web Audio PWA workflow. |
 | `ADR-006` | Unit Economics Pricing & Measurement Separation | **Accepted** | `F10`, `F13` | Every cost record persisted in BigQuery (`khaatavoice_audit`) tags `measurement_type` (`MEASURED` vs. `ESTIMATED`) and `pricing_source`, keeping measured Gemini token/audio telemetry separate from admin-configured manual/infrastructure assumptions. |
+| `ADR-007` | Mandatory Pre-Escalation Representative Confirmation (`07beea2`) | **Accepted** | `F04`, `F06`, `F07`, `F11` | HITL manager escalation (`POST /api/v1/approvals/escalate`, `escalate_hitl` tool, and UI) requires an active, version-matched, non-expired representative `TransactionConfirmation` first; edits invalidate prior confirmations and require fresh confirmation before escalating. |
 
 ---
 
@@ -37,3 +38,11 @@ This register documents material technical and architectural decisions finalized
 - **Default Provider:** `GEMINI_PROVIDER=vertexai` initializes `genai.Client(vertexai=True, project=GOOGLE_CLOUD_PROJECT, location=GOOGLE_CLOUD_LOCATION)` using `GOOGLE_CLOUD_PROJECT=khaatavoice-prod` and `GOOGLE_CLOUD_LOCATION=us-central1` (with `global` configurable for standard text calls).
 - **Fallback Provider:** `GEMINI_PROVIDER=ai_studio` uses `GEMINI_API_KEY` as an optional fallback.
 - **Security:** No Gemini credentials are ever exposed to the React frontend; all audio and tool interactions terminate at the FastAPI backend gateway.
+
+### ADR-007: Mandatory Pre-Escalation Representative Confirmation (`07beea2`)
+- **Commit Reference:** `07beea2025840cd7d917bb2d5a726c6507a392e2`
+- **Decision:** Representatives must explicitly confirm the exact versioned transaction (`TransactionConfirmation`) **before** a policy-exception transaction can be escalated to a Sales Manager via REST API, UI, or Voice Mode.
+- **Merge / Agent Contract:**
+  - `TransactionService.verify_active_confirmation(...)` is the shared enforcement point for both ERP commit and HITL escalation.
+  - Calling `POST /api/v1/approvals/escalate` or voice tool `escalate_hitl` without an active confirmation for the current `transaction_version` returns HTTP `409` (`CONFIRMATION_REQUIRED`).
+  - In voice mode (`GovernanceAgentGateway._handle_check_policy`), a `REQUIRES_APPROVAL` decision transitions the `AgentSession` to `AWAITING_CONFIRMATION` (NOT directly to `AWAITING_MANAGER_APPROVAL`) so the agent reads back the transaction and waits for explicit user speech confirmation before calling `record_confirmation()` followed by `escalate_hitl()`.

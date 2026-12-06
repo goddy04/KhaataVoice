@@ -130,3 +130,15 @@ Implement the complete backend Human-in-the-Loop (HITL) exception routing, scope
 ### Known Limitations / Outstanding Issues
 - Real-time WebSocket notification push will integrate alongside the WebSocket gateway in `F08`/`F12`; persisted REST polling (`GET /api/v1/notifications`) is fully functional now.
 - Governance Agent Gateway tool wrapper (`escalate_hitl`) is scoped to `F07`.
+
+---
+
+## 8. Post-Approval Amendment (`07beea2` — Pre-Escalation Rep Confirmation Gate)
+
+- **Commit:** `07beea2025840cd7d917bb2d5a726c6507a392e2` (`feat(hitl): require rep confirmation before HITL escalation in UI, API, and voice mode`)
+- **Behavior Change:** Manager escalation is now strictly gated on an active, unexpired, version-matched representative `TransactionConfirmation` so unconfirmed drafts cannot reach a Sales Manager's queue.
+- **Exact File & Contract Changes:**
+  - `backend/app/services/transaction_service.py`: Extracted shared `TransactionService.verify_active_confirmation(..., action_label=...)` from `_verify_confirmation_for_commit(...)`.
+  - `backend/app/services/hitl_service.py`: `HITLService.escalate_hitl(...)` now accepts `confirmation_id: str | None = None`, resolves `confirmation_id or txn.confirmation_id or ""`, verifies it via `verify_active_confirmation(..., action_label="escalate a transaction for manager approval")` (raising `409 CONFIRMATION_REQUIRED` if missing/invalidated/expired), and logs `confirmation_id` and `transaction_version` in `HITL_ESCALATED` `request_metadata`.
+  - `backend/app/api/v1/approvals.py`: Added optional `confirmation_id: str | None` on `EscalateHITLRequest` and passed it through `escalate_transaction(...)`.
+  - `backend/tests/test_f06_hitl_approvals.py`: Added confirmation before escalation in `test_hitl_approve_with_explicit_auto_commit` and asserted that escalating without confirmation fails with `409 CONFIRMATION_REQUIRED`.
