@@ -20,6 +20,7 @@ import type {
   NotificationItem,
   NotificationListResponse,
   PolicyRule,
+  ProductListResponse,
   RetailerListResponse,
   ReturnType,
   SystemStatusResponse,
@@ -164,6 +165,14 @@ export const api = {
     ledger: (retailerId: string) =>
       apiRequest<ERPLedgerSnapshot>(`/api/v1/retailers/${encodeURIComponent(retailerId)}/ledger`),
   },
+  products: {
+    list: (search?: string, limit = 50) => {
+      const sp = new URLSearchParams();
+      if (search && search.trim()) sp.set("search", search.trim());
+      sp.set("limit", String(limit));
+      return apiRequest<ProductListResponse>(`/api/v1/products?${sp.toString()}`);
+    },
+  },
   transactions: {
     list: (params?: { status?: string; retailer_id?: string; limit?: number }) => {
       const sp = new URLSearchParams();
@@ -177,9 +186,10 @@ export const api = {
       apiRequest<TransactionDetailResponse>(`/api/v1/transactions/${encodeURIComponent(transactionId)}`),
     createDraft: (body: {
       retailer_id: string;
-      cash_received: string;
-      return_amount: string;
-      return_type: ReturnType;
+      cash_received?: string;
+      return_amount?: string;
+      return_type?: ReturnType;
+      order_items?: Array<{ product: string | number; quantity: number | string }>;
       notes?: string;
     }) =>
       apiRequest<TransactionRecord>("/api/v1/transactions/draft", {

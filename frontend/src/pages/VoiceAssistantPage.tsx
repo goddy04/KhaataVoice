@@ -438,16 +438,53 @@ export const VoiceAssistantPage: React.FC<{ sessionOptions?: UseVoiceSessionOpti
                     <ExternalLink size={13} />
                   </Link>
                 </div>
-                <div className="row-between" style={{ fontSize: "0.9rem" }}>
-                  <span style={{ color: "var(--color-text-secondary)" }}>Cash Received</span>
-                  <strong style={{ fontSize: "1.08rem" }}>{formatINR(voice.transaction.cash_received)}</strong>
-                </div>
-                <div className="row-between" style={{ fontSize: "0.9rem" }}>
-                  <span style={{ color: "var(--color-text-secondary)" }}>Return Amount</span>
-                  <strong>
-                    {formatINR(voice.transaction.return_amount)} ({voice.transaction.return_type.replace(/_/g, " ")})
-                  </strong>
-                </div>
+                {voice.transaction.transaction_type === "SALES_ORDER" &&
+                voice.transaction.order_items &&
+                voice.transaction.order_items.length > 0 ? (
+                  <>
+                    <div className="row-between" style={{ fontSize: "0.9rem" }}>
+                      <span style={{ color: "var(--color-text-secondary)" }}>Order Total (Sales Order)</span>
+                      <strong style={{ fontSize: "1.08rem" }}>{formatINR(voice.transaction.order_total || 0)}</strong>
+                    </div>
+                    <div
+                      className="stack-xs"
+                      style={{
+                        border: "1px solid var(--color-border)",
+                        borderRadius: "var(--radius-sm)",
+                        padding: 8,
+                        fontSize: "0.82rem",
+                      }}
+                    >
+                      {voice.transaction.order_items.map((item, idx) => (
+                        <div key={`${item.product_id}-${idx}`} className="row-between">
+                          <span>
+                            <strong>{item.product_name}</strong> × {item.quantity} {item.uom}
+                          </span>
+                          <span className="mono">{formatINR(item.subtotal)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="row-between" style={{ fontSize: "0.9rem" }}>
+                      <span style={{ color: "var(--color-text-secondary)" }}>Cash Received</span>
+                      <strong style={{ fontSize: "1.08rem" }}>{formatINR(voice.transaction.cash_received)}</strong>
+                    </div>
+                    <div className="row-between" style={{ fontSize: "0.9rem" }}>
+                      <span style={{ color: "var(--color-text-secondary)" }}>Return Amount</span>
+                      <strong>
+                        {formatINR(voice.transaction.return_amount)} ({voice.transaction.return_type.replace(/_/g, " ")})
+                      </strong>
+                    </div>
+                  </>
+                )}
+                {voice.transaction.notes && (
+                  <div className="row-between" style={{ fontSize: "0.84rem" }}>
+                    <span style={{ color: "var(--color-text-secondary)" }}>Reason / Notes</span>
+                    <span>{voice.transaction.notes}</span>
+                  </div>
+                )}
               </>
             ) : (
               <div style={{ color: "var(--color-text-muted)", fontSize: "0.86rem" }}>

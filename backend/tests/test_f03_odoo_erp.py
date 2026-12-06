@@ -103,9 +103,33 @@ class _FakeOdooObject:
             }
         ]
         self.payments: list[dict[str, Any]] = []
+        self.products: list[dict[str, Any]] = [
+            {
+                "id": 1,
+                "name": "Aashirvaad Atta 5kg",
+                "default_code": "KV-PROD-001",
+                "list_price": 280.0,
+                "uom_id": [1, "Units"],
+                "qty_available": 100.0,
+                "sale_ok": True,
+                "active": True,
+            },
+            {
+                "id": 2,
+                "name": "Tata Salt 1kg",
+                "default_code": "KV-PROD-002",
+                "list_price": 28.0,
+                "uom_id": [1, "Units"],
+                "qty_available": 100.0,
+                "sale_ok": True,
+                "active": True,
+            },
+        ]
+        self.sale_orders: list[dict[str, Any]] = []
         self.create_calls: list[tuple[str, dict[str, Any]]] = []
         self.next_pay_id = 100
         self.next_move_id = 200
+        self.next_so_id = 300
 
     def execute_kw(
         self,
@@ -313,6 +337,99 @@ class _FakeOdooObject:
                 ids = args[0]
                 return [m for m in self.moves if m["id"] in ids]
 
+        if model == "product.product" and method == "search_read":
+            domain = args[0]
+            results = list(self.products)
+            for clause in domain:
+                if isinstance(clause, list) and len(clause) == 3:
+                    field, op, val = clause
+                    if field == "id" and op == "=":
+                        results = [p for p in results if p["id"] == val]
+                    elif field == "default_code" and op == "=ilike":
+                        results = [p for p in results if str(p.get("default_code") or "").lower() == str(val).lower()]
+                    elif field == "name" and op == "ilike":
+                        # Support OR clause ['|', ['name','ilike',x], ['default_code','ilike',x]]
+                        term = str(val).lower()
+                        results = [
+                            p
+                            for p in results
+                            if term in p["name"].lower() or term in str(p.get("default_code") or "").lower()
+                        ]
+            return results
+
+        if model == "sale.order":
+            if method == "search_read":
+                domain = args[0]
+                for clause in domain:
+                    if isinstance(clause, list) and clause[0] == "client_order_ref" and clause[1] == "=like":
+                        needle = str(clause[2]).strip("%")
+                        return [o for o in self.sale_orders if needle in str(o.get("client_order_ref") or "")]
+                partner_filter = next(
+                    (c[2] for c in domain if isinstance(c, list) and c[0] == "partner_id"), None
+                )
+                if partner_filter is not None:
+                    return [o for o in self.sale_orders if o["partner_id"][0] == partner_filter]
+                return list(self.sale_orders)
+            if method == "create":
+                vals = args[0]
+                self.create_calls.append(("sale.order", vals))
+                so_id = self.next_so_id
+                self.next_so_id += 1
+                total = sum(
+                    float(cmd[2]["product_uom_qty"]) * float(cmd[2]["price_unit"])
+                    for cmd in vals.get("order_line") or []
+                    if len(cmd) == 3 and isinstance(cmd[2], dict)
+                )
+                self.sale_orders.append(
+                    {
+                        "id": so_id,
+                        "name": f"S{so_id:05d}",
+                        "partner_id": [vals["partner_id"], "Partner"],
+                        "amount_total": total,
+                        "currency_id": [20, "INR"],
+                        "state": "draft",
+                        "date_order": "2026-12-06 10:00:00",
+                        "client_order_ref": vals.get("client_order_ref"),
+                        "order_line": vals.get("order_line") or [],
+                    }
+                )
+                return so_id
+            if method == "action_confirm":
+                so_id = args[0][0]
+                for o in self.sale_orders:
+                    if o["id"] == so_id:
+                        o["state"] = "sale"
+                raise xmlrpc.client.Fault(1, "TypeError: cannot marshal None unless allow_none is enabled")
+            if method == "action_cancel":
+                so_id = args[0][0]
+                for o in self.sale_orders:
+                    if o["id"] == so_id:
+                        o["state"] = "cancel"
+                return True
+            if method == "action_draft":
+                so_id = args[0][0]
+                for o in self.sale_orders:
+                    if o["id"] == so_id:
+                        o["state"] = "draft"
+                return True
+            if method == "write":
+                ids, vals = args[0], args[1]
+                for o in self.sale_orders:
+                    if o["id"] in ids:
+                        if "client_order_ref" in vals:
+                            o["client_order_ref"] = vals["client_order_ref"]
+                        if "order_line" in vals:
+                            new_lines = [cmd for cmd in vals["order_line"] if cmd[0] == 0]
+                            o["order_line"] = new_lines
+                            o["amount_total"] = sum(
+                                float(cmd[2]["product_uom_qty"]) * float(cmd[2]["price_unit"])
+                                for cmd in new_lines
+                            )
+                return True
+            if method == "read":
+                ids = args[0]
+                return [o for o in self.sale_orders if o["id"] in ids]
+
         return []
 
 
@@ -479,6 +596,44 @@ def test_odoo_adapter_in_place_amendment_updates_existing_row_without_duplicate(
     assert refunds[0]["amount_total"] == 500.0
     assert refunds[0]["state"] == "posted"
     assert "Rep entered extra zero" in refunds[0]["ref"]
+
+
+def test_odoo_adapter_product_catalog_and_idempotent_sales_order() -> None:
+    adapter, fake_obj = _make_adapter()
+
+    prods = adapter.list_products(search="Atta")
+    assert len(prods) == 1
+    assert prods[0].sku == "KV-PROD-001"
+    assert prods[0].unit_price == Decimal("280.00")
+    assert prods[0].qty_available == Decimal("100.00")
+
+    so = adapter.post_sales_order(
+        retailer_identifier="KV-RET-001",
+        order_items=[
+            {"product_id": 1, "product_name": "Aashirvaad Atta 5kg", "quantity": 5, "unit_price": 280.0},
+            {"product_id": 2, "product_name": "Tata Salt 1kg", "quantity": 10, "unit_price": 28.0},
+        ],
+        idempotency_key="idem_so_001",
+        notes="Weekly stock replenishment",
+    )
+    assert so.success is True
+    assert so.duplicate_prevented is False
+    assert so.erp_transaction_id.startswith("SO:")
+    assert so.status == "sale"
+    assert fake_obj.sale_orders[0]["amount_total"] == 1680.0
+    assert fake_obj.sale_orders[0]["client_order_ref"] == "Weekly stock replenishment | KV:idem_so_001"
+
+    # Replay same idempotency_key -> duplicate prevented
+    so_dup = adapter.post_sales_order(
+        retailer_identifier="KV-RET-001",
+        order_items=[
+            {"product_id": 1, "product_name": "Aashirvaad Atta 5kg", "quantity": 5, "unit_price": 280.0},
+        ],
+        idempotency_key="idem_so_001",
+    )
+    assert so_dup.duplicate_prevented is True
+    assert so_dup.erp_transaction_id == so.erp_transaction_id
+    assert len(fake_obj.sale_orders) == 1
 
 
 def test_odoo_adapter_reports_failures_as_erp_integration_error() -> None:

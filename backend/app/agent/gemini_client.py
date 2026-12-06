@@ -54,11 +54,13 @@ def _build_schema(param_spec: dict[str, Any]) -> types.Schema:
     props = None
     if "properties" in param_spec:
         props = {k: _build_schema(v) for k, v in param_spec["properties"].items()}
+    items = _build_schema(param_spec["items"]) if "items" in param_spec else None
     return types.Schema(
         type=schema_type,
         description=param_spec.get("description"),
         enum=param_spec.get("enum"),
         properties=props,
+        items=items,
         required=param_spec.get("required"),
     )
 

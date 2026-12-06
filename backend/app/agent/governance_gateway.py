@@ -31,6 +31,7 @@ from app.agent.tool_schemas import (
     GetRetailerLedgerArgs,
     RecordConfirmationArgs,
     RequestCommittedAmendmentArgs,
+    SearchProductsArgs,
     ToolExecutionResult,
 )
 from app.core.config import Settings
@@ -153,6 +154,23 @@ class GovernanceAgentGateway:
         )
         return session, ledger.model_dump(mode="json")
 
+    def _handle_search_products(
+        self, session: AgentSession, actor: User, args: SearchProductsArgs
+    ) -> tuple[AgentSession, dict[str, Any]]:
+        products = self._erp.list_products(search=args.query, limit=args.limit)
+        session = self._sessions.transition_state(
+            session=session,
+            new_state=SessionState.PROCESSING,
+            metadata_updates={
+                "last_product_search": args.query or "",
+                "last_product_search_count": len(products),
+            },
+        )
+        return session, {
+            "count": len(products),
+            "products": [p.model_dump(mode="json") for p in products],
+        }
+
     def _handle_draft_or_update_transaction(
         self, session: AgentSession, actor: User, args: DraftOrUpdateTransactionArgs
     ) -> tuple[AgentSession, dict[str, Any]]:
@@ -185,6 +203,12 @@ class GovernanceAgentGateway:
             and (args.retailer_id is None or args.retailer_id == existing_txn.retailer_id)
         )
 
+        order_items_payload = (
+            [item.model_dump(mode="json") for item in args.order_items]
+            if args.order_items
+            else None
+        )
+
         if can_update_existing and existing_txn is not None:
             txn, invalidated = self._txns.update_draft(
                 transaction_id=existing_txn.id,
@@ -192,6 +216,7 @@ class GovernanceAgentGateway:
                 cash_received=args.cash_received,
                 return_amount=args.return_amount,
                 return_type=args.return_type,
+                order_items=order_items_payload,
                 notes=args.notes,
             )
             action = "updated"
@@ -210,6 +235,7 @@ class GovernanceAgentGateway:
                 cash_received=args.cash_received,
                 return_amount=args.return_amount,
                 return_type=args.return_type,
+                order_items=order_items_payload,
                 currency=args.currency,
                 notes=args.notes,
             )
@@ -229,7 +255,10 @@ class GovernanceAgentGateway:
                     "cash_received": str(txn.cash_received),
                     "return_amount": str(txn.return_amount),
                     "return_type": txn.return_type.value,
+                    "order_items": [i.model_dump(mode="json") for i in txn.order_items],
+                    "order_total": str(txn.order_total),
                     "total_accounted_value": str(txn.total_accounted_value),
+                    "notes": txn.notes,
                     "currency": txn.currency,
                 },
                 "transaction_version": txn.transaction_version,
@@ -405,6 +434,8 @@ class GovernanceAgentGateway:
     ) -> tuple[AgentSession, dict[str, Any]]:
         if tool_name == "get_retailer_ledger":
             return self._handle_get_retailer_ledger(session, actor, parsed_args)
+        if tool_name == "search_products":
+            return self._handle_search_products(session, actor, parsed_args)
         if tool_name == "draft_or_update_transaction":
             return self._handle_draft_or_update_transaction(session, actor, parsed_args)
         if tool_name == "check_policy":

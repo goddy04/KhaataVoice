@@ -24,6 +24,25 @@ class GetRetailerLedgerArgs(ToolArgsBase):
     )
 
 
+class SearchProductsArgs(ToolArgsBase):
+    query: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional product name or SKU search term (omit to list top catalog products).",
+    )
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class OrderItemArg(ToolArgsBase):
+    product_identifier: str = Field(
+        ...,
+        min_length=1,
+        max_length=150,
+        description="Odoo product ID, SKU (e.g. KV-PROD-001), or product name (e.g. Aashirvaad Atta 5kg).",
+    )
+    quantity: Decimal = Field(..., gt=Decimal("0"))
+
+
 class DraftOrUpdateTransactionArgs(ToolArgsBase):
     retailer_id: str | None = Field(
         default=None,
@@ -33,6 +52,10 @@ class DraftOrUpdateTransactionArgs(ToolArgsBase):
     cash_received: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     return_amount: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     return_type: ReturnType = Field(default=ReturnType.NONE)
+    order_items: list[OrderItemArg] = Field(
+        default_factory=list,
+        description="List of product order items (for SALES_ORDER). Leave empty for cash/return collections.",
+    )
     currency: str = Field(default="INR", min_length=3, max_length=3)
     notes: str | None = Field(
         default=None,
@@ -106,6 +129,7 @@ class RequestCommittedAmendmentArgs(ToolArgsBase):
 
 ALLOWED_TOOL_SCHEMAS: dict[str, type[ToolArgsBase]] = {
     "get_retailer_ledger": GetRetailerLedgerArgs,
+    "search_products": SearchProductsArgs,
     "draft_or_update_transaction": DraftOrUpdateTransactionArgs,
     "check_policy": CheckPolicyArgs,
     "record_confirmation": RecordConfirmationArgs,
@@ -149,11 +173,31 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "search_products",
+            "description": (
+                "Search the live Odoo product catalog to verify exact SKU codes, unit prices (INR), UoM, "
+                "and real-time stock quantities before drafting any Sales Order. NEVER guess product prices or stock."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "query": {
+                        "type": "STRING",
+                        "description": "Optional product name or SKU search term (e.g. 'Atta', 'Salt', 'KV-PROD-001').",
+                    },
+                    "limit": {
+                        "type": "INTEGER",
+                        "description": "Maximum number of products to return (default 20).",
+                    },
+                },
+            },
+        },
+        {
             "name": "draft_or_update_transaction",
             "description": (
-                "Create a new draft transaction or update the active session's draft when the representative "
-                "corrects an amount or adds a return. Updating automatically increments transaction_version and "
-                "invalidates any prior confirmation."
+                "Create a new draft transaction or update the active session's draft — supports cash/return "
+                "collections OR product Sales Orders (`order_items`). Updating automatically increments "
+                "transaction_version and invalidates any prior confirmation."
             ),
             "parameters": {
                 "type": "OBJECT",
@@ -164,16 +208,34 @@ def get_gemini_tool_declarations() -> list[dict[str, Any]]:
                     },
                     "cash_received": {
                         "type": "NUMBER",
-                        "description": "Cash collected from retailer in INR (>= 0).",
+                        "description": "Cash collected from retailer in INR (0 for return-only or sales-order transactions).",
                     },
                     "return_amount": {
                         "type": "NUMBER",
-                        "description": "Value of returned or damaged goods in INR (>= 0).",
+                        "description": "Value of returned or damaged goods in INR (0 for cash-only or sales-order transactions).",
                     },
                     "return_type": {
                         "type": "STRING",
                         "enum": ["none", "product_return", "damaged_goods"],
                         "description": "Category of return; required if return_amount > 0.",
+                    },
+                    "order_items": {
+                        "type": "ARRAY",
+                        "description": "Product items for a Sales Order (leave empty for cash/return collections). Unit prices are computed authoritatively from Odoo.",
+                        "items": {
+                            "type": "OBJECT",
+                            "properties": {
+                                "product_identifier": {
+                                    "type": "STRING",
+                                    "description": "Odoo product ID, SKU (e.g. KV-PROD-001), or product name.",
+                                },
+                                "quantity": {
+                                    "type": "NUMBER",
+                                    "description": "Ordered quantity (must be > 0).",
+                                },
+                            },
+                            "required": ["product_identifier", "quantity"],
+                        },
                     },
                     "notes": {
                         "type": "STRING",

@@ -294,16 +294,40 @@ export const ApprovalsPage: React.FC = () => {
                         {detail.transaction.id} (v{detail.transaction.transaction_version})
                       </Link>
                     </div>
-                    <div className="row-between" style={{ fontSize: "0.88rem" }}>
-                      <span>Cash Received</span>
-                      <strong>{formatINR(detail.transaction.cash_received)}</strong>
-                    </div>
-                    <div className="row-between" style={{ fontSize: "0.88rem" }}>
-                      <span>Return Amount</span>
-                      <strong>
-                        {formatINR(detail.transaction.return_amount)} ({detail.transaction.return_type.replace(/_/g, " ")})
-                      </strong>
-                    </div>
+                    {detail.transaction.transaction_type === "SALES_ORDER" &&
+                    detail.transaction.order_items &&
+                    detail.transaction.order_items.length > 0 ? (
+                      <>
+                        <div className="row-between" style={{ fontSize: "0.88rem" }}>
+                          <span>Sales Order Total</span>
+                          <strong>{formatINR(detail.transaction.order_total || 0)}</strong>
+                        </div>
+                        <div className="stack-xs" style={{ fontSize: "0.82rem", color: "var(--color-text-secondary)" }}>
+                          {detail.transaction.order_items.map((item, idx) => (
+                            <div key={`${item.product_id}-${idx}`} className="row-between">
+                              <span>
+                                {item.product_name} ({item.sku || `#${item.product_id}`}) × {item.quantity} {item.uom}
+                              </span>
+                              <span className="mono">{formatINR(item.subtotal)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="row-between" style={{ fontSize: "0.88rem" }}>
+                          <span>Cash Received</span>
+                          <strong>{formatINR(detail.transaction.cash_received)}</strong>
+                        </div>
+                        <div className="row-between" style={{ fontSize: "0.88rem" }}>
+                          <span>Return Amount</span>
+                          <strong>
+                            {formatINR(detail.transaction.return_amount)} (
+                            {detail.transaction.return_type.replace(/_/g, " ")})
+                          </strong>
+                        </div>
+                      </>
+                    )}
                     <div className="row-between" style={{ fontSize: "0.88rem" }}>
                       <span>Transaction Status</span>
                       <StatusBadge value={detail.transaction.transaction_status} />

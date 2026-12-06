@@ -86,8 +86,19 @@ class Retailer(KhaataBaseModel):
 
 
 # ---------------------------------------------------------------------------
-# 3. Transactions (Section F.3)
+# 3. Transactions (Section F.3 — Collections, Returns & Product Sales Orders)
 # ---------------------------------------------------------------------------
+class SalesOrderItem(KhaataBaseModel):
+    product_id: int = Field(..., ge=1)
+    sku: str | None = None
+    product_name: str = Field(..., min_length=1, max_length=250)
+    quantity: Decimal = Field(..., gt=Decimal("0"))
+    uom: str = Field(default="Units", min_length=1, max_length=64)
+    unit_price: Decimal = Field(..., ge=Decimal("0"))
+    subtotal: Decimal = Field(..., ge=Decimal("0"))
+    available_qty: Decimal | None = None
+
+
 class Transaction(KhaataBaseModel):
     id: str = Field(default_factory=lambda: new_id("txn"))
     external_erp_transaction_id: str | None = None
@@ -97,6 +108,8 @@ class Transaction(KhaataBaseModel):
     cash_received: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     return_amount: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     return_type: ReturnType = ReturnType.NONE
+    order_items: list[SalesOrderItem] = Field(default_factory=list)
+    order_total: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
     currency: str = Field(default="INR", min_length=3, max_length=3)
     transaction_status: TransactionStatus = TransactionStatus.DRAFT
     transaction_version: int = Field(default=1, ge=1)
@@ -115,15 +128,27 @@ class Transaction(KhaataBaseModel):
 
     @model_validator(mode="after")
     def validate_amounts_and_return_type(self) -> "Transaction":
-        if self.cash_received == Decimal("0") and self.return_amount == Decimal("0"):
-            raise ValueError("At least one of cash_received or return_amount must be greater than 0")
+        if self.order_items:
+            computed = sum((item.subtotal for item in self.order_items), Decimal("0.00")).quantize(
+                Decimal("0.01")
+            )
+            if self.order_total == Decimal("0"):
+                self.order_total = computed
+        if self.transaction_type == TransactionType.SALES_ORDER and not self.order_items:
+            raise ValueError("SALES_ORDER transactions require at least one order item")
+        if (
+            self.cash_received == Decimal("0")
+            and self.return_amount == Decimal("0")
+            and self.order_total == Decimal("0")
+        ):
+            raise ValueError("At least one of cash_received, return_amount, or order_total must be greater than 0")
         if self.return_amount > Decimal("0") and self.return_type == ReturnType.NONE:
             raise ValueError("return_type must be specified when return_amount > 0")
         return self
 
     @property
     def total_accounted_value(self) -> Decimal:
-        return self.cash_received + self.return_amount
+        return self.cash_received + self.return_amount + self.order_total
 
 
 # ---------------------------------------------------------------------------

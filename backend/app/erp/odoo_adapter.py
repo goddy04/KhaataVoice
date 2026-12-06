@@ -24,6 +24,7 @@ from app.erp.interfaces import ERPIntegrationAdapter
 from app.erp.schemas import (
     ERPLedgerSnapshot,
     ERPPostingResult,
+    ERPProduct,
     ERPRetailerSummary,
     ERPSeedPolicy,
     ERPTransactionRecord,
@@ -144,7 +145,7 @@ class OdooERPAdapter(ERPIntegrationAdapter):
     # Odoo 19.0 XML-RPC uses OdooMarshaller(allow_none=False); void model actions commit
     # cleanly on the server and return Python None, triggering a marshaling Fault.
     _VOID_XMLRPC_METHODS = frozenset(
-        {"action_draft", "action_cancel", "action_post", "button_draft", "button_cancel"}
+        {"action_draft", "action_cancel", "action_post", "action_confirm", "button_draft", "button_cancel"}
     )
 
     def _execute(
@@ -416,6 +417,56 @@ class OdooERPAdapter(ERPIntegrationAdapter):
             for pay in payments
         ]
 
+    def _fetch_partner_sales_orders(
+        self,
+        odoo_partner_id: int,
+        retailer_code: str,
+        *,
+        limit: int = 25,
+    ) -> list[ERPTransactionRecord]:
+        try:
+            orders = self._execute(
+                "sale.order",
+                "search_read",
+                [
+                    [
+                        ["partner_id", "=", odoo_partner_id],
+                        ["state", "not in", ["cancel"]],
+                    ]
+                ],
+                {
+                    "fields": [
+                        "id",
+                        "name",
+                        "amount_total",
+                        "currency_id",
+                        "state",
+                        "date_order",
+                        "client_order_ref",
+                    ],
+                    "limit": limit,
+                    "order": "date_order desc, id desc",
+                },
+            )
+        except Exception as exc:
+            logger.debug("Non-fatal sale.order fetch skipped for partner %s: %s", odoo_partner_id, exc)
+            return []
+        return [
+            ERPTransactionRecord(
+                erp_transaction_id=f"SO:{ord_row['id']}",
+                erp_document_number=str(ord_row.get("name") or ord_row["id"]),
+                record_type="SALES_ORDER",
+                amount=_to_decimal(ord_row.get("amount_total")),
+                residual_amount=None,
+                currency=self._parse_currency(ord_row.get("currency_id")),
+                state=str(ord_row.get("state") or "sale"),
+                date=_clean_opt_str(ord_row.get("date_order")),
+                reference=_clean_opt_str(ord_row.get("client_order_ref")),
+                partner_id=retailer_code,
+            )
+            for ord_row in orders
+        ]
+
     def get_retailer_transactions(
         self,
         retailer_identifier: str,
@@ -426,7 +477,8 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         summary = self._partner_to_summary(raw)
         moves = self._fetch_partner_moves(summary.odoo_partner_id, summary.id, limit=limit)
         payments = self._fetch_partner_payments(summary.odoo_partner_id, summary.id, limit=limit)
-        combined = moves + payments
+        orders = self._fetch_partner_sales_orders(summary.odoo_partner_id, summary.id, limit=limit)
+        combined = moves + payments + orders
         combined.sort(key=lambda r: (r.date or "", r.erp_transaction_id), reverse=True)
         return combined[:limit]
 
@@ -440,11 +492,12 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         summary = self._partner_to_summary(raw)
         moves = self._fetch_partner_moves(summary.odoo_partner_id, summary.id, limit=history_limit)
         payments = self._fetch_partner_payments(summary.odoo_partner_id, summary.id, limit=history_limit)
+        orders = self._fetch_partner_sales_orders(summary.odoo_partner_id, summary.id, limit=history_limit)
 
         invoices = [m for m in moves if m.record_type == "INVOICE"]
         returns = [m for m in moves if m.record_type == "CREDIT_NOTE"]
         combined = sorted(
-            moves + payments,
+            moves + payments + orders,
             key=lambda r: (r.date or "", r.erp_transaction_id),
             reverse=True,
         )[:history_limit]
@@ -843,7 +896,247 @@ class OdooERPAdapter(ERPIntegrationAdapter):
                 integration_mode=self.integration_mode,
             )
 
+        if ref.startswith("SO:"):
+            so_id = int(ref.split(":", 1)[1])
+            rows = self._execute(
+                "sale.order",
+                "read",
+                [[so_id]],
+                {"fields": ["id", "name", "state", "amount_total", "currency_id", "client_order_ref"]},
+            )
+            if not rows:
+                raise EntityNotFoundError("ERPSalesOrder", ref)
+            r = rows[0]
+            return ERPTransactionStatus(
+                erp_transaction_id=ref,
+                erp_document_number=str(r.get("name") or so_id),
+                record_type="SALES_ORDER",
+                state=str(r.get("state") or "sale"),
+                amount=_to_decimal(r.get("amount_total")),
+                currency=self._parse_currency(r.get("currency_id")),
+                reference=_clean_opt_str(r.get("client_order_ref")),
+                integration_mode=self.integration_mode,
+            )
+
         raise EntityNotFoundError("ERPTransaction", erp_transaction_id)
+
+    # ---------------------------------------------- Product Catalog & Sales Orders
+    @staticmethod
+    def _product_to_schema(raw: dict[str, Any]) -> ERPProduct:
+        uom_raw = raw.get("uom_id")
+        uom = str(uom_raw[1]) if isinstance(uom_raw, (list, tuple)) and len(uom_raw) >= 2 else "Units"
+        return ERPProduct(
+            id=int(raw["id"]),
+            sku=_clean_opt_str(raw.get("default_code")),
+            name=str(raw.get("name") or f"Product #{raw['id']}"),
+            unit_price=_to_decimal(raw.get("list_price")),
+            uom=uom,
+            qty_available=_to_decimal(raw.get("qty_available")),
+            currency="INR",
+        )
+
+    def list_products(
+        self,
+        *,
+        search: str | None = None,
+        limit: int = 50,
+    ) -> list[ERPProduct]:
+        domain: list[Any] = [["sale_ok", "=", True], ["active", "=", True]]
+        if search and search.strip():
+            term = search.strip()
+            domain.extend(["|", ["name", "ilike", term], ["default_code", "ilike", term]])
+        rows = self._execute(
+            "product.product",
+            "search_read",
+            [domain],
+            {
+                "fields": ["id", "name", "default_code", "list_price", "uom_id", "qty_available"],
+                "limit": limit,
+                "order": "default_code asc, name asc",
+            },
+        )
+        return [self._product_to_schema(r) for r in rows]
+
+    def resolve_product(self, product_identifier: str | int) -> ERPProduct:
+        fields = ["id", "name", "default_code", "list_price", "uom_id", "qty_available"]
+        if isinstance(product_identifier, int) or (
+            isinstance(product_identifier, str) and product_identifier.strip().isdigit()
+        ):
+            pid = int(product_identifier)
+            rows = self._execute(
+                "product.product",
+                "search_read",
+                [[["id", "=", pid], ["active", "=", True]]],
+                {"fields": fields, "limit": 1},
+            )
+            if rows:
+                return self._product_to_schema(rows[0])
+
+        term = str(product_identifier).strip()
+        if not term:
+            raise EntityNotFoundError("Product", str(product_identifier))
+
+        # 1. Exact SKU (default_code)
+        rows = self._execute(
+            "product.product",
+            "search_read",
+            [[["default_code", "=ilike", term], ["active", "=", True]]],
+            {"fields": fields, "limit": 1},
+        )
+        if rows:
+            return self._product_to_schema(rows[0])
+
+        # 2. Substring name match
+        rows = self._execute(
+            "product.product",
+            "search_read",
+            [[["name", "ilike", term], ["sale_ok", "=", True], ["active", "=", True]]],
+            {"fields": fields, "limit": 5},
+        )
+        if rows:
+            # Prefer exact case-insensitive name match if present
+            exact = [r for r in rows if str(r.get("name") or "").strip().lower() == term.lower()]
+            return self._product_to_schema(exact[0] if exact else rows[0])
+
+        raise EntityNotFoundError("Product", term)
+
+    def post_sales_order(
+        self,
+        *,
+        retailer_identifier: str,
+        order_items: list[dict[str, Any]],
+        idempotency_key: str,
+        currency: str = "INR",
+        notes: str | None = None,
+    ) -> ERPPostingResult:
+        if not order_items:
+            raise ERPIntegrationError("Sales order requires at least one product line item")
+
+        raw_partner = self._resolve_partner_raw(retailer_identifier)
+        partner_id = int(raw_partner["id"])
+        idem_tag = f"KV:{idempotency_key}"
+        client_ref = self._build_odoo_memo(idempotency_key, notes)
+
+        # Idempotency guard in Odoo sale.order
+        existing = self._execute(
+            "sale.order",
+            "search_read",
+            [[["client_order_ref", "=like", f"%{idem_tag}%"], ["state", "not in", ["cancel"]]]],
+            {"fields": ["id", "name", "state", "amount_total"], "limit": 1},
+        )
+        if existing:
+            rec = existing[0]
+            updated = self.get_retailer(str(partner_id))
+            return ERPPostingResult(
+                success=True,
+                erp_transaction_id=f"SO:{rec['id']}",
+                erp_document_number=str(rec.get("name") or rec["id"]),
+                idempotency_key=idempotency_key,
+                duplicate_prevented=True,
+                status=str(rec.get("state") or "sale"),
+                integration_mode=self.integration_mode,
+                updated_outstanding_balance=updated.outstanding_balance,
+                message="Existing Odoo sales order returned via idempotency guard",
+            )
+
+        line_cmds = [
+            (
+                0,
+                0,
+                {
+                    "product_id": int(item["product_id"]),
+                    "name": str(item.get("product_name") or f"Product #{item['product_id']}"),
+                    "product_uom_qty": float(item["quantity"]),
+                    "price_unit": float(item["unit_price"]),
+                    "tax_ids": [(6, 0, [])],
+                },
+            )
+            for item in order_items
+        ]
+        order_vals: dict[str, Any] = {
+            "partner_id": partner_id,
+            "client_order_ref": client_ref,
+            "order_line": line_cmds,
+        }
+        if notes:
+            order_vals["note"] = notes
+
+        order_id = int(self._execute("sale.order", "create", [order_vals]))
+        self._execute("sale.order", "action_confirm", [[order_id]])
+        confirmed = self._execute(
+            "sale.order",
+            "read",
+            [[order_id]],
+            {"fields": ["id", "name", "state", "amount_total"]},
+        )[0]
+        if str(confirmed.get("state") or "") not in {"sale", "done"}:
+            raise ERPIntegrationError(
+                f"Odoo sales order SO:{order_id} did not confirm (state={confirmed.get('state')})"
+            )
+        updated = self.get_retailer(str(partner_id))
+        return ERPPostingResult(
+            success=True,
+            erp_transaction_id=f"SO:{order_id}",
+            erp_document_number=str(confirmed.get("name") or order_id),
+            idempotency_key=idempotency_key,
+            duplicate_prevented=False,
+            status=str(confirmed.get("state") or "sale"),
+            integration_mode=self.integration_mode,
+            updated_outstanding_balance=updated.outstanding_balance,
+            message=notes or "Sales order confirmed in live Odoo ERP",
+        )
+
+    def _amend_sales_order_in_place(
+        self,
+        order_id: int,
+        new_order_items: list[dict[str, Any]],
+        *,
+        client_ref: str | None = None,
+        notes: str | None = None,
+        audit_note: str | None = None,
+    ) -> str:
+        """Reset confirmed Odoo `sale.order` to draft, replace lines & re-confirm in-place."""
+        rows = self._execute("sale.order", "read", [[order_id]], {"fields": ["id", "name", "state"]})
+        if not rows:
+            raise ERPIntegrationError(f"Odoo sales order SO:{order_id} not found for amendment")
+        state = str(rows[0].get("state") or "")
+        if state == "sale":
+            self._execute("sale.order", "action_cancel", [[order_id]])
+        if state != "draft":
+            self._execute("sale.order", "action_draft", [[order_id]])
+            check = self._execute("sale.order", "read", [[order_id]], {"fields": ["state"]})
+            if not check or str(check[0].get("state") or "") != "draft":
+                raise ERPIntegrationError(f"Odoo sales order SO:{order_id} did not transition to draft")
+
+        line_cmds: list[Any] = [(5, 0, 0)]
+        for item in new_order_items:
+            line_cmds.append(
+                (
+                    0,
+                    0,
+                    {
+                        "product_id": int(item["product_id"]),
+                        "name": str(item.get("product_name") or f"Product #{item['product_id']}"),
+                        "product_uom_qty": float(item["quantity"]),
+                        "price_unit": float(item["unit_price"]),
+                        "tax_ids": [(6, 0, [])],
+                    },
+                )
+            )
+        write_vals: dict[str, Any] = {"order_line": line_cmds}
+        if client_ref:
+            write_vals["client_order_ref"] = client_ref
+        if notes:
+            write_vals["note"] = notes
+        self._execute("sale.order", "write", [[order_id], write_vals])
+        self._execute("sale.order", "action_confirm", [[order_id]])
+        updated = self._execute("sale.order", "read", [[order_id]], {"fields": ["id", "name", "state"]})[0]
+        if str(updated.get("state") or "") not in {"sale", "done"}:
+            raise ERPIntegrationError(
+                f"Odoo sales order SO:{order_id} did not re-confirm (state={updated.get('state')})"
+            )
+        self._post_chatter_note("sale.order", order_id, audit_note)
+        return str(updated.get("name") or f"SO:{order_id}")
 
     # ------------------------------------ Manager-Approved Committed Amendment
     @staticmethod
@@ -977,20 +1270,47 @@ class OdooERPAdapter(ERPIntegrationAdapter):
         idempotency_key: str,
         currency: str = "INR",
         notes: str | None = None,
+        new_order_items: list[dict[str, Any]] | None = None,
     ) -> ERPPostingResult:
-        """Amend a committed Odoo payment/credit note in-place upon Sales Manager approval."""
-        if new_cash_amount <= Decimal("0") and new_return_amount <= Decimal("0"):
-            raise ERPIntegrationError("Amended transaction must have a positive cash or return amount")
-
+        """Amend a committed Odoo payment, credit note, or sales order in-place upon Sales Manager approval."""
         raw_partner = self._resolve_partner_raw(retailer_identifier)
         partner_id = int(raw_partner["id"])
-        existing_pay_id, existing_ret_id = self._parse_erp_ids(existing_erp_transaction_id)
         updated_memo = self._build_odoo_memo(idempotency_key, notes)
         audit_note = (
             f"KhaataVoice Manager-Approved Amendment: {notes}"
             if notes
             else "KhaataVoice Manager-Approved Amendment applied in-place"
         )
+
+        # Sales Order in-place amendment branch
+        if existing_erp_transaction_id.startswith("SO:") and existing_erp_transaction_id[3:].isdigit():
+            if not new_order_items:
+                raise ERPIntegrationError("Amended sales order must include at least one line item")
+            so_id = int(existing_erp_transaction_id[3:])
+            so_doc = self._amend_sales_order_in_place(
+                so_id,
+                new_order_items,
+                client_ref=updated_memo,
+                notes=notes,
+                audit_note=audit_note,
+            )
+            updated_retailer = self.get_retailer(str(partner_id))
+            return ERPPostingResult(
+                success=True,
+                erp_transaction_id=f"SO:{so_id}",
+                erp_document_number=so_doc,
+                idempotency_key=idempotency_key,
+                duplicate_prevented=False,
+                status="amended",
+                integration_mode=self.integration_mode,
+                updated_outstanding_balance=updated_retailer.outstanding_balance,
+                message="Manager-approved sales order amendment applied in live Odoo ERP",
+            )
+
+        if new_cash_amount <= Decimal("0") and new_return_amount <= Decimal("0"):
+            raise ERPIntegrationError("Amended transaction must have a positive cash or return amount")
+
+        existing_pay_id, existing_ret_id = self._parse_erp_ids(existing_erp_transaction_id)
 
         final_pay_id: str | None = None
         final_pay_doc: str | None = None

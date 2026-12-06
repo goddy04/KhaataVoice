@@ -42,12 +42,24 @@ class ERPRetailerSummary(BaseModel):
     integration_mode: str = "LIVE_ODOO_ERP"
 
 
+class ERPProduct(BaseModel):
+    """Sellable SKU retrieved live from Odoo `product.product`."""
+
+    id: int
+    sku: str | None = None
+    name: str
+    unit_price: Decimal = Field(ge=Decimal("0"))
+    uom: str = "Units"
+    qty_available: Decimal = Field(default=Decimal("0.00"))
+    currency: str = "INR"
+
+
 class ERPTransactionRecord(BaseModel):
-    """Posted invoice, payment, or return credit note retrieved from Odoo ERP."""
+    """Posted invoice, payment, return credit note, or sales order retrieved from Odoo ERP."""
 
     erp_transaction_id: str
     erp_document_number: str
-    record_type: Literal["INVOICE", "PAYMENT", "CREDIT_NOTE"]
+    record_type: Literal["INVOICE", "PAYMENT", "CREDIT_NOTE", "SALES_ORDER"]
     amount: Decimal
     residual_amount: Decimal | None = None
     currency: str = "INR"
@@ -101,7 +113,7 @@ class ERPTransactionStatus(BaseModel):
 
     erp_transaction_id: str
     erp_document_number: str
-    record_type: Literal["PAYMENT", "CREDIT_NOTE", "INVOICE", "COMBINED"]
+    record_type: Literal["PAYMENT", "CREDIT_NOTE", "INVOICE", "COMBINED", "SALES_ORDER"]
     state: str
     amount: Decimal
     currency: str = "INR"

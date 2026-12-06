@@ -13,7 +13,8 @@ export type TransactionType =
   | "CASH_PAYMENT"
   | "PRODUCT_RETURN"
   | "DAMAGED_GOODS_RETURN"
-  | "COMBINED_PAYMENT_AND_RETURN";
+  | "COMBINED_PAYMENT_AND_RETURN"
+  | "SALES_ORDER";
 
 export type TransactionStatus =
   | "DRAFT"
@@ -131,6 +132,33 @@ export interface RetailerListResponse {
   retailers: ERPRetailerSummary[];
 }
 
+export interface ERPProduct {
+  id: number;
+  sku: string | null;
+  name: string;
+  unit_price: string;
+  uom: string;
+  qty_available: string;
+  currency: string;
+}
+
+export interface ProductListResponse {
+  integration_mode: string;
+  count: number;
+  products: ERPProduct[];
+}
+
+export interface SalesOrderItem {
+  product_id: number;
+  sku: string | null;
+  product_name: string;
+  quantity: string;
+  uom: string;
+  unit_price: string;
+  subtotal: string;
+  available_qty: string | null;
+}
+
 export interface TransactionRecord {
   id: string;
   external_erp_transaction_id: string | null;
@@ -140,6 +168,8 @@ export interface TransactionRecord {
   cash_received: string;
   return_amount: string;
   return_type: ReturnType;
+  order_items?: SalesOrderItem[];
+  order_total?: string;
   currency: string;
   transaction_status: TransactionStatus;
   transaction_version: number;

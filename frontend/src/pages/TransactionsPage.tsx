@@ -133,7 +133,7 @@ export const TransactionsPage: React.FC = () => {
                   <th>Transaction</th>
                   <th>Retailer</th>
                   <th>Type</th>
-                  <th>Cash</th>
+                  <th>Cash / Order</th>
                   <th>Return</th>
                   <th>Reason / Notes</th>
                   <th>Status</th>
@@ -155,7 +155,18 @@ export const TransactionsPage: React.FC = () => {
                       <Link to={`/retailers/${encodeURIComponent(t.retailer_id)}`}>{t.retailer_id}</Link>
                     </td>
                     <td style={{ fontSize: "0.82rem" }}>{t.transaction_type.replace(/_/g, " ")}</td>
-                    <td style={{ fontWeight: 700 }}>{formatINR(t.cash_received)}</td>
+                    <td style={{ fontWeight: 700 }}>
+                      {t.transaction_type === "SALES_ORDER" && Number(t.order_total || 0) > 0 ? (
+                        <span>
+                          {formatINR(t.order_total || 0)}{" "}
+                          <small style={{ color: "var(--color-text-muted)", fontWeight: 500 }}>
+                            ({t.order_items?.length || 0} SKU{(t.order_items?.length || 0) === 1 ? "" : "s"})
+                          </small>
+                        </span>
+                      ) : (
+                        formatINR(t.cash_received)
+                      )}
+                    </td>
                     <td>
                       {Number(t.return_amount) > 0 ? (
                         <span>

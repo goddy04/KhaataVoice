@@ -72,23 +72,27 @@ export const TransactionReviewPage: React.FC = () => {
       setAmendReturn(detail.transaction.return_amount);
       setAmendReturnType(detail.transaction.return_type);
 
+      const isSalesOrder =
+        detail.transaction.transaction_type === "SALES_ORDER" &&
+        Boolean(detail.transaction.order_items && detail.transaction.order_items.length > 0);
+      const orderSummaryText = isSalesOrder
+        ? `Sales Order ${formatINR(detail.transaction.order_total || 0)} (${(detail.transaction.order_items || [])
+            .map((i) => `${i.quantity} ${i.uom} ${i.product_name}`)
+            .join(", ")})`
+        : `Cash ${formatINR(detail.transaction.cash_received)}` +
+          (Number(detail.transaction.return_amount) > 0
+            ? `, Return ${formatINR(detail.transaction.return_amount)} (${detail.transaction.return_type.replace(/_/g, " ")})`
+            : "");
+
       try {
         const snap = await api.retailers.ledger(detail.transaction.retailer_id);
         setLedger(snap);
         setConfirmationText(
-          `Confirmed ${snap.retailer.name} (${snap.retailer.id}): Cash ${formatINR(detail.transaction.cash_received)}` +
-            (Number(detail.transaction.return_amount) > 0
-              ? `, Return ${formatINR(detail.transaction.return_amount)} (${detail.transaction.return_type.replace(/_/g, " ")})`
-              : "") +
-            ` [v${detail.transaction.transaction_version}]`
+          `Confirmed ${snap.retailer.name} (${snap.retailer.id}): ${orderSummaryText} [v${detail.transaction.transaction_version}]`
         );
       } catch {
         setConfirmationText(
-          `Confirmed ${detail.transaction.retailer_id}: Cash ${formatINR(detail.transaction.cash_received)}` +
-            (Number(detail.transaction.return_amount) > 0
-              ? `, Return ${formatINR(detail.transaction.return_amount)}`
-              : "") +
-            ` [v${detail.transaction.transaction_version}]`
+          `Confirmed ${detail.transaction.retailer_id}: ${orderSummaryText} [v${detail.transaction.transaction_version}]`
         );
       }
     } catch (err) {
@@ -483,16 +487,51 @@ export const TransactionReviewPage: React.FC = () => {
                     <span style={{ color: "var(--color-text-secondary)" }}>Transaction Type</span>
                     <strong>{txn.transaction_type.replace(/_/g, " ")}</strong>
                   </div>
-                  <div className="row-between">
-                    <span style={{ color: "var(--color-text-secondary)" }}>Cash Received</span>
-                    <strong style={{ fontSize: "1.05rem" }}>{formatINR(txn.cash_received)}</strong>
-                  </div>
-                  <div className="row-between">
-                    <span style={{ color: "var(--color-text-secondary)" }}>Return Amount</span>
-                    <strong>
-                      {formatINR(txn.return_amount)} ({txn.return_type.replace(/_/g, " ")})
-                    </strong>
-                  </div>
+                  {txn.transaction_type === "SALES_ORDER" && txn.order_items && txn.order_items.length > 0 ? (
+                    <>
+                      <div className="row-between">
+                        <span style={{ color: "var(--color-text-secondary)" }}>Sales Order Total</span>
+                        <strong style={{ fontSize: "1.08rem" }}>{formatINR(txn.order_total || 0)}</strong>
+                      </div>
+                      <div className="table-wrap" style={{ marginTop: 4 }}>
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Product</th>
+                              <th>SKU</th>
+                              <th>Qty</th>
+                              <th>Unit Price</th>
+                              <th>Subtotal</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {txn.order_items.map((item, idx) => (
+                              <tr key={`${item.product_id}-${idx}`}>
+                                <td><strong>{item.product_name}</strong></td>
+                                <td className="mono">{item.sku || `#${item.product_id}`}</td>
+                                <td>{item.quantity} {item.uom}</td>
+                                <td>{formatINR(item.unit_price)}</td>
+                                <td><strong>{formatINR(item.subtotal)}</strong></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="row-between">
+                        <span style={{ color: "var(--color-text-secondary)" }}>Cash Received</span>
+                        <strong style={{ fontSize: "1.05rem" }}>{formatINR(txn.cash_received)}</strong>
+                      </div>
+                      <div className="row-between">
+                        <span style={{ color: "var(--color-text-secondary)" }}>Return Amount</span>
+                        <strong>
+                          {formatINR(txn.return_amount)} ({txn.return_type.replace(/_/g, " ")})
+                        </strong>
+                      </div>
+                    </>
+                  )}
                   <div className="row-between">
                     <span style={{ color: "var(--color-text-secondary)" }}>Idempotency Key</span>
                     <span className="mono">{txn.idempotency_key}</span>
