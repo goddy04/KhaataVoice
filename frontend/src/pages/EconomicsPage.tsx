@@ -95,7 +95,7 @@ export const EconomicsPage: React.FC = () => {
         <LoadingState message="Computing live BigQuery unit economics & volume scaling..." />
       ) : !economics || !overview || !perTxn ? null : (
         <>
-          {/* Automatic Live Google Cloud Usage Telemetry (Zero Manual Rate Entry) */}
+          {/* Unified Live Google Cloud Usage Summary (All Sessions vs Committed Txns vs BigQuery) */}
           {cloudTel && (
             <section className="card stack-md" style={{ borderColor: "var(--color-primary-soft)" }}>
               <div className="row-between">
@@ -103,12 +103,12 @@ export const EconomicsPage: React.FC = () => {
                   <Cloud size={19} color="var(--color-primary)" />
                   <div>
                     <h3 className="card-title">
-                      Live Google Cloud Usage &amp; Live Billing Catalog — <span className="mono">{cloudTel.google_cloud_project}</span>
+                      Live Google Cloud Usage — <span className="mono">{cloudTel.google_cloud_project}</span>
                     </h3>
                     <p className="card-subtitle">
                       {cloudTel.pricing_mode === "LIVE_GCP_BILLING_CATALOG"
-                        ? `Unit prices fetched LIVE from Google Cloud Billing Catalog API (no hardcoded AI or BigQuery rates) · Synced ${formatDateTime(cloudTel.live_pricing_catalog?.fetched_at)}`
-                        : "Automatically pulled from live Vertex AI sessions & BigQuery Jobs API (zero manual rate entry)"}
+                        ? `Real GCP consumption priced live via Cloud Billing Catalog API · Synced ${formatDateTime(cloudTel.live_pricing_catalog?.fetched_at)}`
+                        : "Real GCP consumption pulled automatically from Vertex AI & BigQuery Jobs API"}
                     </p>
                   </div>
                 </div>
@@ -130,123 +130,78 @@ export const EconomicsPage: React.FC = () => {
                     }}
                   >
                     <RefreshCw size={13} />
-                    Sync Live GCP Rates
+                    Sync Live Rates
                   </button>
                 </div>
               </div>
 
-              <div className="grid-2">
-                <div
-                  style={{
-                    border: "1px solid var(--color-border)",
-                    borderRadius: "var(--radius-md)",
-                    padding: 14,
-                    background: "var(--color-surface-subtle)",
-                  }}
-                  className="stack-sm"
-                >
-                  <div className="row-between">
-                    <strong>Vertex AI Gemini Live (All Voice Sessions)</strong>
-                    <StatusBadge value="MEASURED" />
+              <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+                <div className="kpi-card" style={{ background: "var(--color-surface-subtle)" }}>
+                  <div className="kpi-label">All Voice Sessions (Total AI Bill)</div>
+                  <div className="kpi-value" style={{ color: "var(--color-primary)" }}>
+                    ₹{cloudTel.vertex_ai_live.total_measured_cost_inr}
                   </div>
-                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
-                    <span>Model / Region</span>
-                    <span className="mono">
-                      {cloudTel.vertex_ai_live.model} ({cloudTel.vertex_ai_live.location})
-                    </span>
+                  <div className="kpi-sub">
+                    <strong className="mono">${cloudTel.vertex_ai_live.total_measured_cost_usd} USD</strong> ·{" "}
+                    {cloudTel.vertex_ai_live.sessions_with_telemetry} voice sessions ·{" "}
+                    {cloudTel.vertex_ai_live.total_audio_minutes} min audio
                   </div>
-                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
-                    <span>Voice Sessions Measured</span>
-                    <strong>
-                      {cloudTel.vertex_ai_live.sessions_with_telemetry} / {cloudTel.vertex_ai_live.total_sessions} sessions (
-                      {cloudTel.vertex_ai_live.total_turns_completed} turns)
-                    </strong>
-                  </div>
-                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
-                    <span>Total Measured Tokens (In / Out)</span>
-                    <strong className="mono">
-                      {cloudTel.vertex_ai_live.total_tokens.toLocaleString("en-IN")} (
-                      {cloudTel.vertex_ai_live.total_input_tokens.toLocaleString("en-IN")} /{" "}
-                      {cloudTel.vertex_ai_live.total_output_tokens.toLocaleString("en-IN")})
-                    </strong>
-                  </div>
-                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
-                    <span>Total Measured Audio (In + Out)</span>
-                    <strong className="mono">
-                      {cloudTel.vertex_ai_live.total_audio_minutes} min ({cloudTel.vertex_ai_live.total_audio_input_seconds}s in /{" "}
-                      {cloudTel.vertex_ai_live.total_audio_output_seconds}s out)
-                    </strong>
-                  </div>
-                  <div className="row-between" style={{ fontSize: "0.9rem", paddingTop: 4, borderTop: "1px solid var(--color-border)" }}>
-                    <strong>Total Live Vertex AI Spend</strong>
-                    <strong className="mono" style={{ color: "var(--color-primary)" }}>
-                      ${cloudTel.vertex_ai_live.total_measured_cost_usd} USD (₹{cloudTel.vertex_ai_live.total_measured_cost_inr})
-                    </strong>
+                  <div style={{ fontSize: "0.74rem", color: "var(--color-text-muted)", marginTop: 4 }}>
+                    Includes committed transactions + balance checks &amp; uncommitted chats
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    border: "1px solid var(--color-border)",
-                    borderRadius: "var(--radius-md)",
-                    padding: 14,
-                    background: "var(--color-surface-subtle)",
-                  }}
-                  className="stack-sm"
-                >
-                  <div className="row-between">
-                    <strong>BigQuery &amp; Firestore Live Footprint</strong>
-                    <StatusBadge
-                      value={cloudTel.bigquery_live.status === "live" ? "MEASURED" : "ESTIMATED"}
-                      label={cloudTel.bigquery_live.status === "live" ? "LIVE BIGQUERY API" : cloudTel.bigquery_live.status.toUpperCase()}
-                    />
+                <div className="kpi-card" style={{ background: "var(--color-surface-subtle)" }}>
+                  <div className="kpi-label">Committed Transactions AI Spend</div>
+                  <div className="kpi-value">
+                    ${agentUsage ? agentUsage.total_measured_ai_cost_usd : "0.000000"}
                   </div>
-                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
-                    <span>BigQuery Jobs Sampled</span>
-                    <strong className="mono">
-                      {cloudTel.bigquery_live.recent_jobs_sampled} jobs ({cloudTel.bigquery_live.query_jobs_count ?? 0} queries)
-                    </strong>
+                  <div className="kpi-sub">
+                    <strong className="mono">${perTxn.ai_cost_usd} / txn</strong> avg across{" "}
+                    <strong>{economics.transactions_metered}</strong> metered txns
                   </div>
-                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
-                    <span>Actual BigQuery Data Billed</span>
-                    <strong className="mono">{cloudTel.bigquery_live.total_mb_billed} MB</strong>
+                  <div style={{ fontSize: "0.74rem", color: "var(--color-text-muted)", marginTop: 4 }}>
+                    Real BigQuery total ÷ {economics.transactions_metered} txns = avg AI cost/txn below
                   </div>
-                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
-                    <span>BigQuery On-Demand Query Cost</span>
-                    <strong className="mono">${cloudTel.bigquery_live.estimated_query_cost_usd} USD</strong>
+                </div>
+
+                <div className="kpi-card" style={{ background: "var(--color-surface-subtle)" }}>
+                  <div className="kpi-label">BigQuery &amp; Firestore Usage</div>
+                  <div className="kpi-value">${cloudTel.bigquery_live.estimated_query_cost_usd}</div>
+                  <div className="kpi-sub">
+                    <strong className="mono">{cloudTel.bigquery_live.total_mb_billed} MB</strong> billed (
+                    {cloudTel.bigquery_live.recent_jobs_sampled} jobs)
                   </div>
-                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
-                    <span>Firestore Operational Docs ({cloudTel.firestore_operational.database})</span>
-                    <span className="mono">
-                      {cloudTel.firestore_operational.transactions_count} txns · {cloudTel.firestore_operational.sessions_count} sessions ·{" "}
-                      {cloudTel.firestore_operational.users_count} users
-                    </span>
-                  </div>
-                  <div style={{ fontSize: "0.76rem", color: "var(--color-text-muted)", paddingTop: 4, borderTop: "1px solid var(--color-border)" }}>
-                    {cloudTel.bigquery_live.pricing_note}
+                  <div style={{ fontSize: "0.74rem", color: "var(--color-text-muted)", marginTop: 4 }}>
+                    Firestore: {cloudTel.firestore_operational.transactions_count} txns ·{" "}
+                    {cloudTel.firestore_operational.sessions_count} sessions · {cloudTel.firestore_operational.users_count} users
                   </div>
                 </div>
               </div>
 
-              {/* Live Google Cloud Billing Catalog SKU Proof Strip */}
+              {/* Collapsible Live GCP Billing Catalog SKU Proof */}
               {cloudTel.live_pricing_catalog && Object.keys(cloudTel.live_pricing_catalog.skus || {}).length > 0 && (
-                <div
+                <details
                   style={{
                     border: "1px solid var(--color-border)",
                     borderRadius: "var(--radius-sm)",
-                    padding: "10px 12px",
+                    padding: "8px 12px",
                     background: "var(--color-surface)",
                     fontSize: "0.78rem",
                   }}
-                  className="stack-xs"
                 >
-                  <div className="row-between">
-                    <strong>Live Google Cloud Billing Catalog SKUs Active</strong>
-                    <span className="mono" style={{ color: "var(--color-text-muted)" }}>
-                      cloudbilling.googleapis.com/v1
-                    </span>
-                  </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", color: "var(--color-text-secondary)" }}>
+                  <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+                    View Active Live Google Cloud Billing Catalog SKUs ({Object.keys(cloudTel.live_pricing_catalog.skus).length} SKUs from cloudbilling.googleapis.com/v1)
+                  </summary>
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: "6px 14px",
+                      color: "var(--color-text-secondary)",
+                      marginTop: 8,
+                    }}
+                  >
                     {Object.entries(cloudTel.live_pricing_catalog.skus).map(([key, meta]) => (
                       <span key={key} className="mono">
                         <strong>{meta.sku_id}</strong> ({meta.description.replace(" - Predictions", "")}:{" "}
@@ -257,7 +212,7 @@ export const EconomicsPage: React.FC = () => {
                       </span>
                     ))}
                   </div>
-                </div>
+                </details>
               )}
             </section>
           )}
@@ -302,7 +257,10 @@ export const EconomicsPage: React.FC = () => {
             {/* Per-Transaction Cost Breakdown Bars */}
             <section className="card stack-md">
               <div className="row-between">
-                <h3 className="card-title">Cost Breakdown &amp; Manual Comparison</h3>
+                <div>
+                  <h3 className="card-title">Cost Per Single Transaction (Avg)</h3>
+                  <p className="card-subtitle">Real AI spend/txn + estimated infra &amp; HITL vs. paper-khaata baseline</p>
+                </div>
                 {perTxn.breakeven_monthly_transactions && (
                   <StatusBadge
                     value="ACTIVE"
@@ -314,9 +272,9 @@ export const EconomicsPage: React.FC = () => {
               <div className="cost-bar-row">
                 <div className="row-between" style={{ fontSize: "0.84rem" }}>
                   <span>
-                    Vertex AI Gemini Live ({perTxn.ai_cost_measurement_type})
+                    Vertex AI Gemini Live ({perTxn.ai_cost_measurement_type} avg / txn)
                   </span>
-                  <strong className="mono">${perTxn.ai_cost_usd}</strong>
+                  <strong className="mono">${perTxn.ai_cost_usd} / txn</strong>
                 </div>
                 <div className="cost-bar-track">
                   <div
@@ -331,8 +289,8 @@ export const EconomicsPage: React.FC = () => {
 
               <div className="cost-bar-row">
                 <div className="row-between" style={{ fontSize: "0.84rem" }}>
-                  <span>Cloud Run + Firestore + BigQuery + Odoo (ESTIMATED)</span>
-                  <strong className="mono">${perTxn.infrastructure_cost_usd}</strong>
+                  <span>Cloud Infra + Odoo API (ESTIMATED / txn)</span>
+                  <strong className="mono">${perTxn.infrastructure_cost_usd} / txn</strong>
                 </div>
                 <div className="cost-bar-track">
                   <div
@@ -347,8 +305,8 @@ export const EconomicsPage: React.FC = () => {
 
               <div className="cost-bar-row">
                 <div className="row-between" style={{ fontSize: "0.84rem" }}>
-                  <span>Human HITL Exception Handling (ESTIMATED)</span>
-                  <strong className="mono">${perTxn.human_handling_cost_usd}</strong>
+                  <span>Manager HITL Review (ESTIMATED / txn)</span>
+                  <strong className="mono">${perTxn.human_handling_cost_usd} / txn</strong>
                 </div>
                 <div className="cost-bar-track">
                   <div
@@ -393,41 +351,33 @@ export const EconomicsPage: React.FC = () => {
               </div>
             </section>
 
-            {/* Measured Vertex AI Agent Usage */}
+            {/* Clear Data Source & Voice Session Quality Card */}
             <section className="card stack-sm">
               <div className="row-between">
-                <h3 className="card-title">Measured Gemini Live Usage</h3>
+                <h3 className="card-title">Voice Quality &amp; Measured vs. Assumed</h3>
                 <StatusBadge value="MEASURED" />
               </div>
 
               {agentUsage && (
                 <>
-                  <div className="row-between" style={{ fontSize: "0.88rem" }}>
-                    <span>Total Voice Sessions</span>
-                    <strong>{agentUsage.total_sessions}</strong>
-                  </div>
-                  <div className="row-between" style={{ fontSize: "0.88rem" }}>
-                    <span>Measured Audio Input / Output</span>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>Metered Audio (Committed Txns)</span>
                     <strong className="mono">
-                      {agentUsage.total_audio_input_seconds}s / {agentUsage.total_audio_output_seconds}s
+                      {agentUsage.total_audio_input_seconds}s in / {agentUsage.total_audio_output_seconds}s out
                     </strong>
                   </div>
-                  <div className="row-between" style={{ fontSize: "0.88rem" }}>
-                    <span>Measured Tokens (In / Out / Total)</span>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>Metered Tokens (Committed Txns)</span>
                     <strong className="mono">
-                      {agentUsage.total_input_tokens} / {agentUsage.total_output_tokens} / {agentUsage.total_tokens}
+                      {agentUsage.total_tokens.toLocaleString("en-IN")} total ({agentUsage.total_input_tokens.toLocaleString("en-IN")} in /{" "}
+                      {agentUsage.total_output_tokens.toLocaleString("en-IN")} out)
                     </strong>
                   </div>
-                  <div className="row-between" style={{ fontSize: "0.88rem" }}>
-                    <span>Barge-In Interruptions / Retries / Tools</span>
+                  <div className="row-between" style={{ fontSize: "0.86rem" }}>
+                    <span>Barge-In Interruptions / Retries / Tool Calls</span>
                     <strong className="mono">
-                      {agentUsage.total_barge_in_interruptions} / {agentUsage.total_retries} /{" "}
-                      {agentUsage.total_tool_calls}
+                      {agentUsage.total_barge_in_interruptions} / {agentUsage.total_retries} / {agentUsage.total_tool_calls}
                     </strong>
-                  </div>
-                  <div className="row-between" style={{ fontSize: "0.88rem" }}>
-                    <span>Total Measured AI Spend</span>
-                    <strong className="mono">${agentUsage.total_measured_ai_cost_usd} USD</strong>
                   </div>
                 </>
               )}
@@ -435,11 +385,14 @@ export const EconomicsPage: React.FC = () => {
               <div className="alert alert-info" style={{ marginTop: 8 }}>
                 <Info size={17} style={{ flexShrink: 0, marginTop: 2 }} />
                 <div style={{ fontSize: "0.8rem" }}>
-                  <strong>Transparency Disclosures:</strong>
+                  <strong>What is Real vs. Assumed:</strong>
                   <ul style={{ margin: "4px 0 0", paddingLeft: 16 }}>
-                    {economics.transparency_disclosures.map((d, idx) => (
-                      <li key={idx}>{d}</li>
-                    ))}
+                    <li>
+                      <strong>MEASURED:</strong> Vertex AI tokens/audio, live Google Cloud Billing SKU rates, and BigQuery bytes billed.
+                    </li>
+                    <li>
+                      <strong>ESTIMATED:</strong> Offline paper-khaata minutes ({perTxn.manual_processing_minutes} min), staff/manager wages, and ${economics.assumptions.monthly_fixed_operating_cost_usd}/mo fixed overhead (editable in Admin Console).
+                    </li>
                   </ul>
                 </div>
               </div>
