@@ -109,7 +109,40 @@ class PolicyEngine:
                 )
             )
 
-        # 2. Live Odoo retailer account status & seed credit-limit policy
+        # 2. Hard block zero-balance collections or overpayments beyond outstanding balance
+        if transaction.total_accounted_value > Decimal("0.00"):
+            if current_outstanding <= Decimal("0.00"):
+                violations.append(
+                    PolicyViolation(
+                        policy_id="ODOO_ZERO_BALANCE_COLLECTION",
+                        policy_name="Zero Outstanding Balance Collection Guard",
+                        policy_type=PolicyType.CREDIT_LIMIT,
+                        configured_limit=Decimal("0.00"),
+                        observed_value=transaction.total_accounted_value,
+                        requirement=ApprovalRequirement.BLOCK,
+                        reason=(
+                            f"Retailer '{ledger.retailer.name}' has ₹{current_outstanding} outstanding "
+                            f"balance; cannot collect ₹{transaction.total_accounted_value} without an open due balance."
+                        ),
+                    )
+                )
+            elif transaction.total_accounted_value > current_outstanding:
+                violations.append(
+                    PolicyViolation(
+                        policy_id="ODOO_OVERPAYMENT_EXCEEDS_BALANCE",
+                        policy_name="Collection Exceeds Outstanding Balance Guard",
+                        policy_type=PolicyType.CREDIT_LIMIT,
+                        configured_limit=current_outstanding,
+                        observed_value=transaction.total_accounted_value,
+                        requirement=ApprovalRequirement.BLOCK,
+                        reason=(
+                            f"Collection/return total ₹{transaction.total_accounted_value} exceeds retailer "
+                            f"'{ledger.retailer.name}' current outstanding balance ₹{current_outstanding}."
+                        ),
+                    )
+                )
+
+        # 3. Live Odoo retailer account status & seed credit-limit policy
         if ledger.account_status == AccountStatus.INACTIVE:
             violations.append(
                 PolicyViolation(

@@ -15,6 +15,7 @@ This register documents material technical and architectural decisions finalized
 | `ADR-005` | SIP Telephony Bridge Scope | **Accepted** | Post-MVP / Optional | Isolated behind an optional adapter interface per Section E.5 so telephony complexity does not block the primary React Web Audio PWA workflow. |
 | `ADR-006` | Unit Economics Pricing & Measurement Separation | **Accepted** | `F10`, `F13` | Every cost record persisted in BigQuery (`khaatavoice_audit`) tags `measurement_type` (`MEASURED` vs. `ESTIMATED`) and `pricing_source`, keeping measured Gemini token/audio telemetry separate from admin-configured manual/infrastructure assumptions. |
 | `ADR-007` | Mandatory Pre-Escalation Representative Confirmation (`07beea2`) | **Accepted** | `F04`, `F06`, `F07`, `F11` | HITL manager escalation (`POST /api/v1/approvals/escalate`, `escalate_hitl` tool, and UI) requires an active, version-matched, non-expired representative `TransactionConfirmation` first; edits invalidate prior confirmations and require fresh confirmation before escalating. |
+| `ADR-008` | Zero-Balance & Overpayment Collection Hard Block | **Accepted** | `F04`, `F06`, `F07` | `PolicyEngine.check_policy` hard-blocks (`BLOCK` / `REJECTED`) any cash collection or return (`total_accounted_value > 0`) when the retailer's live Odoo `outstanding_balance <= 0.00` (`ODOO_ZERO_BALANCE_COLLECTION`) or when `total_accounted_value > current_outstanding` (`ODOO_OVERPAYMENT_EXCEEDS_BALANCE`). |
 
 ---
 
@@ -46,3 +47,12 @@ This register documents material technical and architectural decisions finalized
   - `TransactionService.verify_active_confirmation(...)` is the shared enforcement point for both ERP commit and HITL escalation.
   - Calling `POST /api/v1/approvals/escalate` or voice tool `escalate_hitl` without an active confirmation for the current `transaction_version` returns HTTP `409` (`CONFIRMATION_REQUIRED`).
   - In voice mode (`GovernanceAgentGateway._handle_check_policy`), a `REQUIRES_APPROVAL` decision transitions the `AgentSession` to `AWAITING_CONFIRMATION` (NOT directly to `AWAITING_MANAGER_APPROVAL`) so the agent reads back the transaction and waits for explicit user speech confirmation before calling `record_confirmation()` followed by `escalate_hitl()`.
+
+### ADR-008: Zero-Balance & Overpayment Collection Hard Block
+- **Decision:** In [`PolicyEngine.check_policy`](../backend/app/services/policy_engine.py), collections/returns (`total_accounted_value = cash_received + return_amount > 0`) are hard-blocked (`ApprovalRequirement.BLOCK`) whenever:
+  1. `current_outstanding <= 0.00` (`ODOO_ZERO_BALANCE_COLLECTION`), or
+  2. `total_accounted_value > current_outstanding` (`ODOO_OVERPAYMENT_EXCEEDS_BALANCE`).
+- **Merge / Agent Contract:**
+  - Hard-blocked transactions transition to `REJECTED` (`SessionState.FAILED` in voice mode) and cannot be confirmed, HITL-escalated, or committed to Odoo.
+  - Because `check_policy` runs both during validation and immediately prior to Odoo commit, zero-balance / overpayment collections cannot slip through even if concurrent payments cleared the Odoo balance mid-workflow.
+  - When integrating future **credit order** flows (`sale.order`), evaluate only collection/return credits (not new order amounts) against these two guards.

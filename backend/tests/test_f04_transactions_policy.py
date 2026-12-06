@@ -530,3 +530,76 @@ async def test_erp_failure_marks_failed_and_rbac_isolates_transactions(tmp_path:
             r_mgr_get = await client.get(f"/api/v1/transactions/{txn_id}", headers=mgr)
             assert r_mgr_get.status_code == 200
             assert r_mgr_get.json()["transaction"]["transaction_status"] == "FAILED"
+
+
+@pytest.mark.asyncio
+async def test_hard_block_on_zero_balance_and_overpayment(tmp_path: Path) -> None:
+    db_file = tmp_path / "f04_zero_bal_block.db"
+    _seed_user(db_file, email="rep@dist.in", role=UserRole.FIELD_REPRESENTATIVE, retailers=["KV-RET-001"])
+
+    adapter, fake_obj = _make_adapter()
+    # Set Kumar Stores (KV-RET-001) outstanding balance to ₹0.00
+    for partner in fake_obj.partners:
+        if partner["ref"] == "KV-RET-001":
+            partner["credit"] = 0.0
+
+    cfg = Settings(
+        _env_file=None,
+        data_backend="sqlite",
+        sqlite_db_path=str(db_file),
+        jwt_secret_key="f04-zero-bal-secret-key-at-least-32-bytes-long",
+    )
+    app = create_app(settings=cfg, erp_override=adapter)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            token = await _login(client, "rep@dist.in")
+            rep_h = {"Authorization": f"Bearer {token}"}
+
+            # 1) Collecting cash when balance is ₹0.00 MUST be HARD BLOCKED
+            r_draft = await client.post(
+                "/api/v1/transactions/draft",
+                headers=rep_h,
+                json={"retailer_id": "KV-RET-001", "cash_received": "500.00"},
+            )
+            assert r_draft.status_code == 201
+            zero_txn_id = r_draft.json()["id"]
+
+            r_val = await client.post(f"/api/v1/transactions/{zero_txn_id}/validate", headers=rep_h)
+            assert r_val.status_code == 200
+            assert r_val.json()["validation"]["decision"] == "BLOCKED"
+            assert r_val.json()["transaction"]["transaction_status"] == "REJECTED"
+            assert any(
+                v["policy_id"] == "ODOO_ZERO_BALANCE_COLLECTION"
+                for v in r_val.json()["validation"]["violated_policies"]
+            )
+            assert (
+                await client.post(
+                    f"/api/v1/transactions/{zero_txn_id}/confirm",
+                    headers=rep_h,
+                    json={"confirmation_text": "Attempt confirm"},
+                )
+            ).status_code == 409
+
+            # 2) Positive balance ₹1,000.00: collecting ₹1,500.00 MUST also be HARD BLOCKED
+            for partner in fake_obj.partners:
+                if partner["ref"] == "KV-RET-001":
+                    partner["credit"] = 1000.0
+
+            over_txn_id = (
+                await client.post(
+                    "/api/v1/transactions/draft",
+                    headers=rep_h,
+                    json={"retailer_id": "KV-RET-001", "cash_received": "1500.00"},
+                )
+            ).json()["id"]
+            r_over_val = await client.post(f"/api/v1/transactions/{over_txn_id}/validate", headers=rep_h)
+            assert r_over_val.status_code == 200
+            assert r_over_val.json()["validation"]["decision"] == "BLOCKED"
+            assert r_over_val.json()["transaction"]["transaction_status"] == "REJECTED"
+            assert any(
+                v["policy_id"] == "ODOO_OVERPAYMENT_EXCEEDS_BALANCE"
+                for v in r_over_val.json()["validation"]["violated_policies"]
+            )

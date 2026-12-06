@@ -149,3 +149,26 @@ Build the authoritative server-side financial transaction engine that enforces b
 ### Known Limitations / Outstanding Issues
 - Admin CRUD endpoints for `PolicyRule` management are scoped to `F05`.
 - Manager exception escalation (`escalate_hitl`) and approval/rejection execution (`POST /api/v1/approvals/*`) are scoped to `F06`.
+
+---
+
+## 8. Post-Approval Amendment — Zero-Balance & Overpayment Hard-Block Guards
+
+- **Modified Files (working tree):**
+  - `backend/app/services/policy_engine.py` (`PolicyEngine.check_policy`)
+  - `backend/tests/test_f04_transactions_policy.py` (`test_hard_block_on_zero_balance_and_overpayment`)
+- **Behavior Change:** Prevents field representatives from recording cash collections or credit returns against a retailer whose Odoo receivable balance is already `₹0.00`, or whose total collection/return exceeds the retailer's open outstanding balance.
+- **Exact Rule Contracts Added to `PolicyEngine.check_policy()`:**
+  1. **`ODOO_ZERO_BALANCE_COLLECTION` (`ApprovalRequirement.BLOCK`):**
+     - Triggers when `transaction.total_accounted_value > Decimal("0.00")` and `current_outstanding <= Decimal("0.00")`.
+     - Marks decision as `BLOCKED` and sets `transaction_status = REJECTED`.
+  2. **`ODOO_OVERPAYMENT_EXCEEDS_BALANCE` (`ApprovalRequirement.BLOCK`):**
+     - Triggers when `transaction.total_accounted_value > Decimal("0.00")`, `current_outstanding > Decimal("0.00")`, and `transaction.total_accounted_value > current_outstanding`.
+     - Marks decision as `BLOCKED` and sets `transaction_status = REJECTED`.
+- **Downstream Enforcement (No Bypass):**
+  - Because `ApprovalRequirement.BLOCK` sets `decision = "BLOCKED"`, `TransactionService.validate_transaction` transitions the transaction to `REJECTED`; subsequent `confirm_transaction` (`409`), `HITLService.escalate_hitl` (`409 POLICY_VIOLATION` — cannot escalate hard-blocked transactions), and `commit_transaction` live pre-commit revalidation (`409 POLICY_VIOLATION`) all refuse execution.
+  - In Voice Mode (`GovernanceAgentGateway._handle_check_policy`), `BLOCKED` transitions the `AgentSession` to `SessionState.FAILED`.
+- **Merge / Extension Context for Teammates:**
+  - `total_accounted_value` is `cash_received + return_amount`. Both cash receipts and `out_refund` credit-note returns are therefore subject to `<= current_outstanding` unless explicitly narrowed to `cash_received` only.
+  - If adding credit **order creation** (`sale.order` / `CREDIT_ORDER`, which *increases* receivable instead of reducing it), ensure these two guards apply only to collection/return amounts and **not** new credit orders.
+- **Verification:** `D:\KhaataVoice\backend\.venv\Scripts\python.exe -m pytest backend/tests -v` — **54 passed, 0 failed**.
